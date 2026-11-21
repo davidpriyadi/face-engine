@@ -47,6 +47,7 @@ class Face:
     yaw: float = 0.0
     pitch: float = 0.0
     roll: float = 0.0
+    liveness: dict[str, object] | None = None
 
     @property
     def area(self) -> float:
@@ -152,12 +153,17 @@ class Engine:
     selection: str = "largest"
     max_concurrency: int = 4
     provider: str = "CPUExecutionProvider"
+    liveness_path: Path | None = None
+    liveness_threshold: float = 0.8
+    liveness_mode: str = "normal"
     _lock: threading.RLock = field(default_factory=threading.RLock, repr=False)
     _limiter: Limiter | None = field(default=None, repr=False)
     _detector: SCRFD | None = field(default=None, repr=False)
     _recognizer: ArcFaceONNX | None = field(default=None, repr=False)
     _det_session: object | None = field(default=None, repr=False)
     _rec_session: object | None = field(default=None, repr=False)
+    _liveness: object | None = field(default=None, repr=False)
+    _live_session: object | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         # Accept a plain string so the dataclass works when built by hand.
@@ -191,6 +197,15 @@ class Engine:
                 ctx_id, det_thresh=self.det_threshold, nms_thresh=self.nms_threshold
             )
             self._recognizer = ArcFaceONNX(model_file=str(rec_path), session=self._rec_session)
+            if self.liveness_path is not None:
+                from liveness import Liveness
+
+                self._live_session = self._session(Path(self.liveness_path))
+                self._liveness = Liveness(
+                    Path(self.liveness_path),
+                    session=self._live_session,
+                    threshold=self.liveness_threshold,
+                )
             self._limiter = Limiter(self.max_concurrency)
             self._warm_up()
 
@@ -202,6 +217,12 @@ class Engine:
         width, height = self._recognizer.input_size
         blob = np.zeros((1, 3, height, width), dtype=np.float32)
         self._rec_session.run(None, {self._recognizer.input_name: blob})
+        if self._liveness is not None:
+            from liveness import DESTINATION_LANDMARKS
+
+            self._liveness.predict(
+                np.zeros((80, 80, 3), dtype=np.uint8), DESTINATION_LANDMARKS
+            )
 
     @property
     def embedding_dimension(self) -> int:
@@ -219,6 +240,16 @@ class Engine:
             "detector_threshold": self.det_threshold,
             "detector_nms_threshold": self.nms_threshold,
             "single_face_selection": self.selection,
+            "liveness": (
+                {
+                    "enabled": True,
+                    "threshold": self.liveness_threshold,
+                    "mode": self.liveness_mode,
+                    "model": str(self.liveness_path),
+                }
+                if self._liveness is not None
+                else {"enabled": False}
+            ),
             "concurrency": self._limiter.summary() if self._limiter else None,
         }
 
@@ -290,6 +321,7 @@ class Engine:
         require_embeddings: bool = True,
         max_faces: int | None = None,
         single_face: bool = False,
+        apply_liveness: bool = True,
     ) -> list[Face]:
         if image.ndim != 3 or image.shape[2] != 3 or image.dtype != np.uint8:
             raise ValueError("image must be a non-empty BGR uint8 array with three channels")
@@ -302,15 +334,39 @@ class Engine:
             # Slice before the recognizer: aligned crops are the expensive part.
             if max_faces is not None:
                 faces = faces[:max_faces]
-            if require_embeddings:
-                assert self._recognizer is not None
-                size = self._recognizer.input_size[0]
-                for face in faces:
-                    if face.landmarks is None or not np.isfinite(face.landmarks).all():
-                        continue
-                    aligned = face_align.norm_crop(image, landmark=face.landmarks, image_size=size)
-                    face.embedding = l2_normalize(self._recognizer.get_feat(aligned)[0])
+            liveness = self._liveness if apply_liveness else None
+            for face in faces:
+                if liveness is not None and face.landmarks is not None:
+                    try:
+                        face.liveness = liveness.predict(image, face.landmarks)
+                    except ValueError as exc:
+                        # Bad landmarks are a model-consumption failure, not a verdict.
+                        from liveness import LivenessError
+
+                        raise LivenessError(str(exc)) from exc
+                # Normal mode treats a fake face as unusable, so skip the
+                # recognizer; observe mode keeps the embedding and reports both.
+                blocked = self.liveness_blocked(face)
+                if require_embeddings and not blocked:
+                    self._embed(image, face)
             return faces
+
+    def _embed(self, image: np.ndarray, face: Face) -> None:
+        assert self._recognizer is not None
+        if face.landmarks is None or not np.isfinite(face.landmarks).all():
+            return
+        aligned = face_align.norm_crop(
+            image, landmark=face.landmarks, image_size=self._recognizer.input_size[0]
+        )
+        face.embedding = l2_normalize(self._recognizer.get_feat(aligned)[0])
+
+    def liveness_blocked(self, face: Face) -> bool:
+        """True when liveness disqualifies this face under normal mode."""
+        if face.liveness is None or self.liveness_mode != "normal":
+            return False
+        if face.liveness["status"] == "input_rejected":
+            return True
+        return face.liveness["is_live"] is not True
 
     def close(self) -> None:
         with self._lock:
@@ -318,6 +374,7 @@ class Engine:
                 self._limiter.close()
             self._detector = self._recognizer = None
             self._det_session = self._rec_session = None
+            self._liveness = self._live_session = None
 
 
 def l2_normalize(value: np.ndarray) -> np.ndarray:

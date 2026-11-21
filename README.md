@@ -2,9 +2,11 @@
 
 Self-hosted face detection / comparison / embeddings. Port dari
 [insightface server](https://github.com/deepinsight/insightface/tree/master/server/backend/insightface_server),
-dipotong jadi 3 endpoint inti. Tanpa UI, tanpa database, tanpa collections/monitors/liveness.
+dipotong jadi 3 endpoint inti + liveness anti-spoof. Tanpa UI, tanpa database,
+tanpa collections/monitors.
 
-Model: SCRFD `det_10g.onnx` + ArcFace `w600k_r50.onnx` (buffalo_l), 512-dim embedding.
+Model: SCRFD `det_10g.onnx` + ArcFace `w600k_r50.onnx` (buffalo_l), 512-dim embedding,
+plus addon `liveness.onnx` (1.4MB, SHA256 dipatok) untuk anti-spoof.
 
 ## Setup
 
@@ -51,6 +53,32 @@ Edit `WorkingDirectory`/`ExecStart` di unit kalau path repo bukan `/root/face-ap
 
 `image`/`source`/`target` = multipart file (JPEG/PNG/WebP/BMP).
 
+## Liveness (anti-spoof)
+
+Mati secara default. Nyalakan dengan `LIVENESS=on`. Model diunduh otomatis sekali ke
+`<MODELS_DIR>/addons/liveness.onnx` (SHA256 `87a9ac1d…c4afdb`), atau set `LIVENESS_MODEL`
+ke path lain.
+
+Tiap wajah mendapat field tambahan:
+
+```json
+"liveness": {"status":"ok","is_live":true,"live_score":0.9843}
+"liveness": {"status":"input_rejected","is_live":null,"live_score":null,
+             "reason":"Insufficient image area around the face for liveness detection. ..."}
+```
+
+- `LIVENESS_MODE=normal` (default): wajah palsu/`input_rejected` **memblokir** pengenalan →
+  HTTP 422 `liveness_fake` / `liveness_input_rejected`, `error.details.liveness` berisi hasilnya.
+- `LIVENESS_MODE=observe`: pengenalan tetap jalan, `liveness` ikut dilaporkan di response.
+- `LIVENESS_COMPARE_SCOPE=both|source|target` menentukan sisi mana yang dicek di `/v1/compare`;
+  error menyertakan `error.details.side`.
+- `LIVENESS_THRESHOLD` default `0.8` (skor probabilitas live dari model).
+- `input_rejected` = crop wajah terlalu banyak keluar frame (>30% area hilang), jadi model
+  tidak diberi piksel padding palsu. Bukan error model, cukup minta user mundur dari kamera.
+
+`/v1/detect` **tidak** diblokir: liveness tetap dilaporkan per wajah supaya caller bisa
+melihat skor walau wajahnya palsu.
+
 ## Contoh
 
 ```bash
@@ -91,6 +119,10 @@ Semua error pakai envelope sama, termasuk `request_id`:
 | 413 | `image_too_large` | byte > `MAX_IMAGE_BYTES` atau pixel > `MAX_IMAGE_PIXELS` |
 | 422 | `invalid_image` | bukan JPEG/PNG/WebP/BMP atau gagal decode |
 | 422 | `face_not_found` | tidak ada wajah terdeteksi (embeddings/compare) |
+| 422 | `liveness_fake` | liveness aktif mode normal, wajah terdeteksi palsu |
+| 422 | `liveness_input_rejected` | crop wajah keluar frame >30%, tak bisa dinilai |
+| 503 | `request_timeout` | lewat `REQUEST_TIMEOUT_SECONDS` |
+| 503 | `liveness_unavailable` | model liveness gagal dijalankan |
 | 500 | `internal_error` | bug tak terduga |
 
 ## Konfigurasi (env)
@@ -107,13 +139,19 @@ Semua error pakai envelope sama, termasuk `request_id`:
 | `DEFAULT_THRESHOLD` | `0.4` (buat `/v1/compare`) |
 | `MAX_DETECTED_FACES` | `100` |
 | `MAX_IMAGE_BYTES` / `MAX_IMAGE_PIXELS` | `10MB` / `40MP` |
+| `REQUEST_TIMEOUT_SECONDS` | `30` |
+| `LIVENESS` | `off` (`on` = evaluasi tiap wajah) |
+| `LIVENESS_THRESHOLD` | `0.8` |
+| `LIVENESS_MODE` | `normal` (`observe` = lapor saja) |
+| `LIVENESS_COMPARE_SCOPE` | `both` (`source` / `target`) |
+| `LIVENESS_MODEL` | kosong = `<MODELS_DIR>/addons/liveness.onnx` |
 | `API_KEY` | kosong = auth mati |
 
 ## Test
 
 ```bash
-python test_engine.py   # engine vs model_zoo ground truth (agreement 1.0)
-python test_api.py      # semua endpoint + error contract + auth
+python test_engine.py   # engine vs model_zoo ground truth + liveness checks
+python test_api.py      # endpoint, error contract, auth, liveness normal/observe
 ```
 
 Butuh model ada di `MODELS_DIR`. Gambar uji di `samples/` (dari repo insightface, MIT).
@@ -127,7 +165,7 @@ Detail + tabel perbedaan: [COMPAT.md](COMPAT.md).
 
 ## Yang sengaja tidak dibawa
 
-Collections, persons, search index, RTSP monitors, liveness addon, web UI, SQLite,
-model manifest/licensing, i18n docs. Tambahkan hanya kalau memang butuh.
+Collections, persons, search index, RTSP monitors, web UI, SQLite, model
+manifest/licensing, i18n docs. Tambahkan hanya kalau memang butuh.
 
-skipped: collections/search/monitors/liveness, add when butuh identifikasi massal atau anti-spoof.
+skipped: collections/search/monitors, add when butuh identifikasi massal atau streaming.

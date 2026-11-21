@@ -31,6 +31,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 from engine import DEFAULT_DET_THRESHOLD, DEFAULT_NMS_THRESHOLD, Engine, cosine_similarity, parse_sizes
+from liveness import LivenessError
 
 LOGGER = logging.getLogger("face_api")
 VERSION = "1.0.0"
@@ -62,6 +63,26 @@ class Settings:
     max_image_bytes: int
     max_image_pixels: int
     request_timeout_seconds: float
+    liveness: bool
+    liveness_threshold: float
+    liveness_mode: str
+    liveness_compare_scope: str
+    liveness_model: str | None
+
+    def validate(self) -> None:
+        if self.liveness_mode not in {"normal", "observe"}:
+            raise ValueError(f"LIVENESS_MODE must be normal or observe, got {self.liveness_mode}")
+        if self.liveness_compare_scope not in {"both", "source", "target"}:
+            raise ValueError(
+                "LIVENESS_COMPARE_SCOPE must be both, source or target, "
+                f"got {self.liveness_compare_scope}"
+            )
+        if not 0.0 <= self.liveness_threshold <= 1.0:
+            raise ValueError("LIVENESS_THRESHOLD must be between 0 and 1")
+        if not 0.0 <= self.default_threshold <= 1.0:
+            raise ValueError("DEFAULT_THRESHOLD must be between 0 and 1")
+        if self.max_concurrency < 1:
+            raise ValueError("MAX_CONCURRENCY must be positive")
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -81,6 +102,11 @@ class Settings:
             max_image_bytes=env_int("MAX_IMAGE_BYTES", 10 * 1024 * 1024),
             max_image_pixels=env_int("MAX_IMAGE_PIXELS", 40_000_000),
             request_timeout_seconds=env_float("REQUEST_TIMEOUT_SECONDS", 30.0),
+            liveness=os.getenv("LIVENESS", "off").strip().lower() in {"1", "on", "true", "yes"},
+            liveness_threshold=env_float("LIVENESS_THRESHOLD", 0.8),
+            liveness_mode=os.getenv("LIVENESS_MODE", "normal").strip().lower(),
+            liveness_compare_scope=os.getenv("LIVENESS_COMPARE_SCOPE", "both").strip().lower(),
+            liveness_model=os.getenv("LIVENESS_MODEL") or None,
         )
 
 
@@ -177,15 +203,22 @@ def face_payload(face, width: int, height: int) -> dict[str, object]:
             "brightness": brightness,
             "pose": pose,
         },
+        **({"liveness": dict(face.liveness)} if face.liveness is not None else {}),
     }
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     configured = settings or Settings.from_env()
+    configured.validate()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+        liveness_path = None
+        if configured.liveness:
+            from liveness import resolve_model
+
+            liveness_path = resolve_model(configured.models_dir, configured.liveness_model)
         engine = Engine(
             models_dir=configured.models_dir,
             det_file=configured.det_file,
@@ -196,6 +229,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             selection=configured.selection,
             max_concurrency=configured.max_concurrency,
             provider=configured.provider,
+            liveness_path=liveness_path,
+            liveness_threshold=configured.liveness_threshold,
+            liveness_mode=configured.liveness_mode,
         )
         engine.startup()
         app.state.engine = engine
@@ -235,6 +271,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def api_error(request: Request, exc: ApiError):
         return JSONResponse(status_code=exc.status, content=exc.body(request.state.request_id))
 
+    @app.exception_handler(LivenessError)
+    async def liveness_unavailable(request: Request, exc: LivenessError):
+        # Model fault, not a verdict: never report fake for an inference failure.
+        LOGGER.exception("liveness_inference_failed")
+        error = ApiError("liveness_unavailable", "Liveness inference is unavailable.", 503)
+        return JSONResponse(status_code=503, content=error.body(request.state.request_id))
+
     @app.exception_handler(RequestValidationError)
     async def validation_error(request: Request, exc: RequestValidationError):
         first = exc.errors()[0] if exc.errors() else {"msg": "invalid request"}
@@ -267,13 +310,65 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def payload(request: Request, content: dict[str, object], status: int = 200) -> JSONResponse:
         return JSONResponse(status_code=status, content={**content, "request_id": request.state.request_id})
 
-    def analyze(loaded: Loaded, *, embeddings: bool, single: bool, max_faces: int | None = None):
+    def analyze(
+        loaded: Loaded,
+        *,
+        embeddings: bool,
+        single: bool,
+        max_faces: int | None = None,
+        apply_liveness: bool = True,
+    ):
         return app.state.engine.analyze(
             loaded.pixels,
             require_embeddings=embeddings,
             single_face=single,
             max_faces=max_faces,
+            apply_liveness=apply_liveness,
         )
+
+    def usable(faces, *, side: str | None = None):
+        """Return the selected face, or raise the documented liveness error."""
+        if not faces:
+            detail = {"side": side} if side else {}
+            message = (
+                f"No usable face was detected in {side}."
+                if side
+                else "No usable face was detected."
+            )
+            raise ApiError("face_not_found", message, 422, **detail)
+        face = faces[0]
+        if face.liveness is not None:
+            status = face.liveness["status"]
+            if status == "input_rejected":
+                details = {"liveness": dict(face.liveness)}
+                if side:
+                    details["side"] = side
+                reason = face.liveness.get("reason")
+                raise ApiError(
+                    "liveness_input_rejected",
+                    reason if isinstance(reason, str) and reason.strip()
+                    else "Input does not meet liveness requirements.",
+                    422,
+                    **details,
+                )
+            if face.liveness["is_live"] is not True and configured.liveness_mode == "normal":
+                details = {"liveness": dict(face.liveness)}
+                if side:
+                    details["side"] = side
+                raise ApiError(
+                    "liveness_fake",
+                    "The face did not pass liveness detection.",
+                    422,
+                    **details,
+                )
+        if face.embedding is None:
+            raise ApiError(
+                "embedding_unavailable",
+                "Recognition embedding is unavailable.",
+                422,
+                **({"liveness": dict(face.liveness)} if face.liveness is not None else {}),
+            )
+        return face
 
     async def run(function, *args, **kwargs):
         return await anyio.to_thread.run_sync(partial(function, *args, **kwargs))
@@ -301,6 +396,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     "max_detected_faces": configured.max_detected_faces,
                     "max_image_bytes": configured.max_image_bytes,
                     "max_image_pixels": configured.max_image_pixels,
+                    "request_timeout_seconds": configured.request_timeout_seconds,
+                    "liveness": configured.liveness,
+                    "liveness_threshold": configured.liveness_threshold,
+                    "liveness_mode": configured.liveness_mode,
+                    "liveness_compare_scope": configured.liveness_compare_scope,
                 },
             },
         )
@@ -342,15 +442,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         source_loaded, target_loaded = await asyncio.gather(
             read_upload(source, configured), read_upload(target, configured)
         )
-        source_faces = await run(analyze, source_loaded, embeddings=True, single=True)
-        target_faces = await run(analyze, target_loaded, embeddings=True, single=True)
-        if not source_faces:
-            raise ApiError("face_not_found", "No usable face was detected in source.", 422, side="source")
-        if not target_faces:
-            raise ApiError("face_not_found", "No usable face was detected in target.", 422, side="target")
-        source_face, target_face = source_faces[0], target_faces[0]
-        if source_face.embedding is None or target_face.embedding is None:
-            raise ApiError("embedding_unavailable", "Recognition embedding is unavailable.", 422)
+        # LIVENESS_COMPARE_SCOPE decides which side is evaluated: both, source, target.
+        scope = configured.liveness_compare_scope
+        source_faces = await run(
+            analyze, source_loaded, embeddings=True, single=True,
+            apply_liveness=scope in ("both", "source"),
+        )
+        target_faces = await run(
+            analyze, target_loaded, embeddings=True, single=True,
+            apply_liveness=scope in ("both", "target"),
+        )
+        source_face = usable(source_faces, side="source")
+        target_face = usable(target_faces, side="target")
         score = cosine_similarity(source_face.embedding, target_face.embedding)
         selected = configured.default_threshold if threshold is None else threshold
         source_h, source_w = source_loaded.pixels.shape[:2]
@@ -374,11 +477,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         started = time.perf_counter()
         loaded = await read_upload(image, configured)
         faces = await run(analyze, loaded, embeddings=True, single=True)
-        if not faces:
-            raise ApiError("face_not_found", "No usable face was detected.", 422)
-        face = faces[0]
-        if face.embedding is None:
-            raise ApiError("embedding_unavailable", "Recognition embedding is unavailable.", 422)
+        face = usable(faces)
         height, width = loaded.pixels.shape[:2]
         return payload(
             request,

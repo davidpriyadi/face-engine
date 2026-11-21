@@ -2,7 +2,7 @@
 
 Dua hal berbeda yang sering dicampur, jadi dipisah:
 
-1. **Pipeline model** (SCRFD detect + ArcFace embed) → harus identik.
+1. **Pipeline model** (SCRFD detect + ArcFace embed + liveness) → harus identik.
 2. **Lapisan REST** (`/v1/detect` dst.) → sengaja dipotong, tapi wire format diikuti.
 
 ## 1. Pipeline model: identik, terukur
@@ -17,6 +17,7 @@ di 4 gambar (1 dan banyak wajah), input size `(96,96)+(512,512)`, threshold 0.5 
 | 5 landmark | 0.0000 px |
 | detection_score | 0.000000 |
 | cosine embedding | 1.00000000 |
+| liveness `live_score` (buffalo addon, 40 wajah) | 0.00e+00 |
 
 Artinya sama persis, bukan "mirip". Yang dipakai sama:
 - `SCRFD.forward` → `cv2.dnn.blobFromImage`, mean 127.5 / std 128, swapRB
@@ -58,7 +59,7 @@ Klien yang sudah jalan melawan upstream tetap jalan, **kecuali** yang memakai fi
 |---|---|---|---|
 | `collection_id` form field | ada (profil deteksi per collection) | tidak ada | tanpa collections; profil dari env |
 | `min_score`, `face_selection` | ditolak `400 request_detection_override_not_supported` | diabaikan (FastAPI buang field tak dikenal) | bukan parameter yang didukung; kirim tidak akan error |
-| liveness di response | ada kalau addon aktif | tidak ada | liveness addon tidak dibawa |
+| liveness di response | ada kalau addon aktif | ada kalau `LIVENESS=on` | port langsung `insightface.addons.liveness`, skor identik (`live_score` diff 0, 40 wajah) |
 | `/v1/detect` response | `faces`, `processing_ms` | `+ image{width,height,sha256}` | tambahan additive, tidak merusak klien |
 | `/v1/embeddings` `model` | manifest + license lengkap | `models_dir`, file, provider, dim, threshold, concurrency | tanpa manifest/licensing |
 | Batas ukuran request | global `max_request_bytes` dicek sebelum parsing | per-file `MAX_IMAGE_BYTES` (compare = 2 file) | tanpa buffering body di memori |
@@ -69,8 +70,11 @@ Klien yang sudah jalan melawan upstream tetap jalan, **kecuali** yang memakai fi
 ## Cara cek ulang
 
 ```bash
-# 1) identik dengan model_zoo (agreement harus 1.000000)
+# 1) identik dengan model_zoo + liveness (agreement harus 1.000000)
 python test_engine.py
+
+# paritas liveness vs adapter upstream asli (butuh checkout insightface master)
+INSIGHTFACE_SRC=/path/to/insightface/python-package python test_engine.py
 
 # 2) kontrak REST
 python test_api.py

@@ -10,6 +10,12 @@ WorkingDirectory=/root/face-api
 Environment=MODELS_DIR=/root/.insightface/models/buffalo_l
 Environment=DET_SIZES=96x96,512x512
 Environment=MAX_CONCURRENCY=4
+# Liveness (anti-spoof): off by default. on = evaluate every face.
+# LIVENESS_MODE=normal blocks fake/unsuitable faces (422), observe only reports.
+Environment=LIVENESS=on
+Environment=LIVENESS_THRESHOLD=0.8
+Environment=LIVENESS_MODE=normal
+Environment=LIVENESS_COMPARE_SCOPE=both
 # Environment=API_KEY=ganti-dengan-key-rahasia
 ExecStart=/root/ifenv/bin/python -m uvicorn app:app --host 0.0.0.0 --port 9341
 Restart=on-failure
