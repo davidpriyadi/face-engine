@@ -32,6 +32,7 @@ def settings(**overrides) -> Settings:
         max_detected_faces=100,
         max_image_bytes=10 * 1024 * 1024,
         max_image_pixels=40_000_000,
+        request_timeout_seconds=60.0,
     )
     base.update(overrides)
     return Settings(**base)

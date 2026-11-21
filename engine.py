@@ -159,6 +159,11 @@ class Engine:
     _det_session: object | None = field(default=None, repr=False)
     _rec_session: object | None = field(default=None, repr=False)
 
+    def __post_init__(self) -> None:
+        # Accept a plain string so the dataclass works when built by hand.
+        self.models_dir = Path(self.models_dir)
+        self.sizes = tuple((int(w), int(h)) for w, h in self.sizes)
+
     def _session(self, path: Path) -> ort.InferenceSession:
         options = ort.SessionOptions()
         options.log_severity_level = 3

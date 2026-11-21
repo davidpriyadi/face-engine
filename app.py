@@ -61,6 +61,7 @@ class Settings:
     max_detected_faces: int
     max_image_bytes: int
     max_image_pixels: int
+    request_timeout_seconds: float
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -79,6 +80,7 @@ class Settings:
             max_detected_faces=env_int("MAX_DETECTED_FACES", 100),
             max_image_bytes=env_int("MAX_IMAGE_BYTES", 10 * 1024 * 1024),
             max_image_pixels=env_int("MAX_IMAGE_PIXELS", 40_000_000),
+            request_timeout_seconds=env_float("REQUEST_TIMEOUT_SECONDS", 30.0),
         )
 
 
@@ -215,7 +217,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.middleware("http")
     async def context(request: Request, call_next):
         request.state.request_id = str(uuid.uuid4())
-        response = await call_next(request)
+        try:
+            # Bound every request so a stuck model call cannot pile up.
+            response = await asyncio.wait_for(
+                call_next(request), timeout=configured.request_timeout_seconds
+            )
+        except TimeoutError:
+            error = ApiError("request_timeout", "The request timed out.", 503)
+            response = JSONResponse(
+                status_code=503, content=error.body(request.state.request_id)
+            )
         response.headers["x-request-id"] = request.state.request_id
         response.headers["X-Content-Type-Options"] = "nosniff"
         return response
