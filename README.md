@@ -118,6 +118,13 @@ python test_api.py      # semua endpoint + error contract + auth
 
 Butuh model ada di `MODELS_DIR`. Gambar uji di `samples/` (dari repo insightface, MIT).
 
+## Kompatibilitas dengan InsightFace
+
+Pipeline model identik bit-per-bit dengan `insightface` (bbox/landmark/score selisih 0,
+cosine embedding 1.000000) — terbukti terhadap source master, bukan asumsi.
+Lapisan REST mengikuti `insightface_server`, dengan pemotongan yang didokumentasikan.
+Detail + tabel perbedaan: [COMPAT.md](COMPAT.md).
+
 ## Yang sengaja tidak dibawa
 
 Collections, persons, search index, RTSP monitors, liveness addon, web UI, SQLite,
