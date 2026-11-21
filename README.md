@@ -1,93 +1,126 @@
-# face-recognition
+# Face API
 
+Self-hosted face detection / comparison / embeddings. Port dari
+[insightface server](https://github.com/deepinsight/insightface/tree/master/server/backend/insightface_server),
+dipotong jadi 3 endpoint inti. Tanpa UI, tanpa database, tanpa collections/monitors/liveness.
 
+Model: SCRFD `det_10g.onnx` + ArcFace `w600k_r50.onnx` (buffalo_l), 512-dim embedding.
 
-## Getting started
+## Setup
 
-To make it easy for you to get started with GitLab, here's a list of recommended next steps.
-
-Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
-
-## Add your files
-
-* [Create](https://docs.gitlab.com/user/project/repository/web_editor/#create-a-file) or [upload](https://docs.gitlab.com/user/project/repository/web_editor/#upload-a-file) files
-* [Add files using the command line](https://docs.gitlab.com/topics/git/add_files/#add-files-to-a-git-repository) or push an existing Git repository with the following command:
-
-```
-cd existing_repo
-git remote add origin http://10.10.10.214/hermes-dev/face-recognition.git
-git branch -M main
-git push -uf origin main
+```bash
+python -m venv .venv && . .venv/bin/activate
+pip install -r requirements.txt
 ```
 
-## Integrate with your tools
+Model buffalo_l (~330MB, tidak di-commit) diunduh sekali:
 
-* [Set up project integrations](http://10.10.10.214/hermes-dev/face-recognition/-/settings/integrations)
+```bash
+python -c "from insightface.app import FaceAnalysis; FaceAnalysis(name='buffalo_l', root='~/.insightface')"
+```
 
-## Collaborate with your team
+Atau taruh manual: `det_10g.onnx` + `w600k_r50.onnx` di satu direktori, lalu set `MODELS_DIR`.
 
-* [Invite team members and collaborators](https://docs.gitlab.com/user/project/members/)
-* [Create a new merge request](https://docs.gitlab.com/user/project/merge_requests/creating_merge_requests/)
-* [Automatically close issues from merge requests](https://docs.gitlab.com/user/project/issues/managing_issues/#closing-issues-automatically)
-* [Enable merge request approvals](https://docs.gitlab.com/user/project/merge_requests/approvals/)
-* [Set auto-merge](https://docs.gitlab.com/user/project/merge_requests/auto_merge/)
+## Jalan
 
-## Test and Deploy
+```bash
+python -m uvicorn app:app --host 0.0.0.0 --port 9341
+```
 
-Use the built-in continuous integration in GitLab.
+Swagger: `http://<ip-vm>:9341/docs`
 
-* [Get started with GitLab CI/CD](https://docs.gitlab.com/ci/quick_start/)
-* [Analyze your code for known vulnerabilities with Static Application Security Testing (SAST)](https://docs.gitlab.com/user/application_security/sast/)
-* [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/topics/autodevops/requirements/)
-* [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/user/clusters/agent/)
-* [Set up protected environments](https://docs.gitlab.com/ci/environments/protected_environments/)
+Sebagai service permanen (biar hidup lagi tiap reboot):
 
-***
+```bash
+cp face-api.service /etc/systemd/system/
+systemctl daemon-reload && systemctl enable --now face-api
+```
 
-# Editing this README
+Edit `WorkingDirectory`/`ExecStart` di unit kalau path repo bukan `/root/face-api`.
 
-When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thanks to [makeareadme.com](https://www.makeareadme.com/) for this template.
 
-## Suggestions for a good README
+## Endpoint
 
-Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
+| Method | Path | Body | Fungsi |
+|---|---|---|---|
+| GET | `/v1/health` | – | liveness/readiness, tanpa auth |
+| GET | `/v1/system` | – | info model + config aktif |
+| POST | `/v1/detect` | `image`, `max_faces?` | deteksi saja, tanpa embedding |
+| POST | `/v1/embeddings` | `image` | 1 wajah terpilih + embedding 512-dim L2-normalized |
+| POST | `/v1/compare` | `source`, `target`, `threshold?` | cosine similarity + `matched` |
 
-## Name
-Choose a self-explaining name for your project.
+`image`/`source`/`target` = multipart file (JPEG/PNG/WebP/BMP).
 
-## Description
-Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
+## Contoh
 
-## Badges
-On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
+```bash
+B=http://127.0.0.1:9341
+curl -s -X POST $B/v1/detect     -F "image=@face.jpg" -F "max_faces=5"
+curl -s -X POST $B/v1/embeddings -F "image=@face.jpg"
+curl -s -X POST $B/v1/compare    -F "source=@a.jpg" -F "target=@b.jpg" -F "threshold=0.4"
+```
 
-## Visuals
-Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
+```json
+{"faces":[{"bbox":{"pixels":{"x":76,"y":58,"width":99,"height":137},
+  "normalized":{"left":0.304,"top":0.232,"width":0.396,"height":0.548}},
+  "landmarks":[[108.21,112.489], ...],
+  "detection_score":0.895684,
+  "quality":{"score":0.83,"sharpness":0.86,"brightness":0.54,"pose":0.88}}],
+ "image":{"width":250,"height":250,"sha256":"..."},
+ "processing_ms":92.1,
+ "request_id":"..."}
+```
 
-## Installation
-Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
+`/v1/embeddings` mengembalikan `faces[0].embedding` (512 float) + `model`.
+`/v1/compare` mengembalikan `matched`, `similarity`, `threshold`, `source_face`, `target_face`.
 
-## Usage
-Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
+## Error
 
-## Support
-Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
+Semua error pakai envelope sama, termasuk `request_id`:
 
-## Roadmap
-If you have ideas for releases in the future, it is a good idea to list them in the README.
+```json
+{"error":{"code":"face_not_found","message":"No usable face was detected.","details":{}},
+ "request_id":"..."}
+```
 
-## Contributing
-State if you are open to contributions and what your requirements are for accepting them.
+| HTTP | code | kapan |
+|---|---|---|
+| 400 | `invalid_request` | field wajib hilang / nilai di luar range |
+| 401 | `unauthorized` | `API_KEY` diset, Bearer salah/hilang |
+| 404 | `route_not_found` | path salah |
+| 413 | `image_too_large` | byte > `MAX_IMAGE_BYTES` atau pixel > `MAX_IMAGE_PIXELS` |
+| 422 | `invalid_image` | bukan JPEG/PNG/WebP/BMP atau gagal decode |
+| 422 | `face_not_found` | tidak ada wajah terdeteksi (embeddings/compare) |
+| 500 | `internal_error` | bug tak terduga |
 
-For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
+## Konfigurasi (env)
 
-You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
+| Env | Default |
+|---|---|
+| `MODELS_DIR` | `/root/.insightface/models/buffalo_l` |
+| `DET_FILE` / `REC_FILE` | `det_10g.onnx` / `w600k_r50.onnx` |
+| `DET_SIZES` | `96x96,512x512` (multi-scale, satu NMS global) |
+| `DET_THRESHOLD` / `DET_NMS_THRESHOLD` | `0.5` / `0.4` |
+| `SINGLE_FACE_SELECTION` | `largest` (`center_largest` opsional) |
+| `MAX_CONCURRENCY` | `4` (satu session ONNX per model, dipakai bareng) |
+| `EXECUTION_PROVIDER` | `CPUExecutionProvider` (`CUDAExecutionProvider` didukung) |
+| `DEFAULT_THRESHOLD` | `0.4` (buat `/v1/compare`) |
+| `MAX_DETECTED_FACES` | `100` |
+| `MAX_IMAGE_BYTES` / `MAX_IMAGE_PIXELS` | `10MB` / `40MP` |
+| `API_KEY` | kosong = auth mati |
 
-## Authors and acknowledgment
-Show your appreciation to those who have contributed to the project.
+## Test
 
-## License
-For open source projects, say how it is licensed.
+```bash
+python test_engine.py   # engine vs model_zoo ground truth (agreement 1.0)
+python test_api.py      # semua endpoint + error contract + auth
+```
 
-## Project status
-If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
+Butuh model ada di `MODELS_DIR`. Gambar uji di `samples/` (dari repo insightface, MIT).
+
+## Yang sengaja tidak dibawa
+
+Collections, persons, search index, RTSP monitors, liveness addon, web UI, SQLite,
+model manifest/licensing, i18n docs. Tambahkan hanya kalau memang butuh.
+
+skipped: collections/search/monitors/liveness, add when butuh identifikasi massal atau anti-spoof.
