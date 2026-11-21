@@ -10,7 +10,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app import Settings, create_app  # noqa: E402
+from faceapi.app import create_app  # noqa: E402
+from faceapi.config import Settings  # noqa: E402
 
 SAMPLES = Path(__file__).resolve().parent / "samples"
 MODELS = Path(os.getenv("MODELS_DIR", "/root/.insightface/models/buffalo_l"))
@@ -26,7 +27,7 @@ def settings(**overrides) -> Settings:
         nms_threshold=0.4,
         selection="largest",
         max_concurrency=2,
-        provider="CPUExecutionProvider",
+        providers=("CPUExecutionProvider",),
         api_key=None,
         default_threshold=0.4,
         max_detected_faces=100,
@@ -137,7 +138,7 @@ def main() -> None:
         )
 
     # liveness enabled: response carries liveness, fake blocks embeddings/compare
-    from liveness import resolve_model
+    from faceapi.inference.liveness import resolve_model
 
     model = resolve_model(MODELS)
     with TestClient(create_app(settings(liveness=True, liveness_model=str(model)))) as client:
@@ -182,7 +183,7 @@ def main() -> None:
         assert clipped.json()["error"]["code"] == "liveness_input_rejected"
 
         # a failing model must surface as 503, never as a fake verdict
-        import liveness as liveness_module
+        from faceapi.inference import liveness as liveness_module
 
         original = liveness_module.Liveness.predict
 

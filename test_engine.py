@@ -14,7 +14,15 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from engine import Engine, cosine_similarity, parse_sizes  # noqa: E402
+from faceapi.errors import LivenessError  # noqa: E402
+from faceapi.inference.base import cosine_similarity, parse_sizes  # noqa: E402
+from faceapi.inference.engine import Engine  # noqa: E402
+from faceapi.inference.liveness import (  # noqa: E402
+    DEFAULT_THRESHOLD,
+    DESTINATION_LANDMARKS,
+    Liveness,
+    resolve_model,
+)
 
 MODELS = Path(os.getenv("MODELS_DIR", "/root/.insightface/models/buffalo_l"))
 SAMPLES = Path(__file__).resolve().parent / "samples"
@@ -109,13 +117,13 @@ def main() -> None:
         engine.close()
 
     print("engine self-check OK")
+    provider_checks()
     liveness_checks()
+    error_path_checks()
 
 
 def liveness_checks() -> None:
     """Liveness must reproduce insightface's own addon exactly."""
-    from liveness import DEFAULT_THRESHOLD, DESTINATION_LANDMARKS, Liveness, resolve_model
-
     model = resolve_model(MODELS)
     assert model.stat().st_size == 1_484_006, model.stat().st_size
 
@@ -205,6 +213,119 @@ def liveness_checks() -> None:
     if reference is not None:
         print(f"liveness parity vs upstream: {compared} faces, identical scores")
     print("liveness self-check OK")
+
+
+def provider_checks() -> None:
+    """Provider selection must be explicit, never a silent downgrade."""
+    from faceapi.inference.base import CUDA_PROVIDER, available_providers, resolve_providers
+
+    present = available_providers()
+    print(f"providers available: {present}")
+    assert resolve_providers(["CPUExecutionProvider"]) == ("CPUExecutionProvider",)
+
+    if CUDA_PROVIDER not in present:
+        # Asking for a GPU runtime that is not installed must fail loudly.
+        try:
+            resolve_providers([CUDA_PROVIDER])
+        except RuntimeError as exc:
+            assert CUDA_PROVIDER in str(exc)
+            print("CUDA absent -> refused as expected")
+        else:
+            raise AssertionError("CUDA request accepted without onnxruntime-gpu")
+    else:
+        resolved = resolve_providers([CUDA_PROVIDER])
+        assert resolved[0] == CUDA_PROVIDER
+        # CPU stays in the list so a missing GPU op falls back per-node.
+        assert resolved[-1] == "CPUExecutionProvider"
+        print(f"CUDA present -> {resolved}")
+
+    try:
+        resolve_providers(["TPUExecutionProvider"])
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("unknown provider accepted")
+
+    # The engine must report what each session actually bound to.
+    engine = Engine(models_dir=MODELS, max_concurrency=1)
+    engine.startup()
+    try:
+        report = engine.session_report()
+        assert len(report) == 2, report
+        assert all("CPUExecutionProvider" in item["providers"] for item in report), report
+        print(f"session providers: {[item['providers'] for item in report]}")
+    finally:
+        engine.close()
+    print("provider self-check OK")
+
+
+def error_path_checks() -> None:
+    """A broken liveness model must be a 503, never a verdict or a raw 500."""
+    from faceapi.inference.liveness import Liveness as LiveAdapter
+
+    model = resolve_model(MODELS)
+    img = load("Rob_Lowe_0001.jpg")
+
+    # Non-ValueError faults (what onnxruntime raises) must be wrapped.
+    engine = Engine(models_dir=MODELS, liveness_path=model, max_concurrency=1)
+    engine.startup()
+    original = LiveAdapter.predict
+    try:
+        def explode(self, *_args, **_kwargs):
+            raise RuntimeError("onnxruntime session exploded")
+
+        LiveAdapter.predict = explode
+        for error_class in (RuntimeError, MemoryError, KeyError("op")):
+            def raiser(self, *_a, _e=error_class, **_k):
+                raise _e
+
+            LiveAdapter.predict = raiser
+            try:
+                engine.analyze(img, require_embeddings=True)
+            except LivenessError as exc:
+                assert exc.status == 503, exc.status
+            else:
+                raise AssertionError(f"{type(error_class).__name__} escaped as a verdict")
+        print("model fault -> LivenessError(503) for RuntimeError/MemoryError/KeyError")
+    finally:
+        LiveAdapter.predict = original
+        engine.close()
+
+    # Threshold validation must reject bools and strings.
+    for bad in (True, "0.8", None, 1.5, -0.1, float("nan")):
+        try:
+            LiveAdapter(model, threshold=bad)
+        except (TypeError, ValueError):
+            continue
+        raise AssertionError(f"liveness accepted threshold {bad!r}")
+    print("threshold validation rejects bool/str/None/out-of-range")
+
+    # A wrong-shaped model must fail at construction, not on the first request.
+    bad_model = Path("/tmp/bad_liveness.onnx")
+    if not bad_model.exists():
+        import onnx
+        from onnx import TensorProto, helper
+
+        graph = helper.make_graph(
+            [helper.make_node("Identity", ["x"], ["y"])],
+            "bad",
+            [helper.make_tensor_value_info("x", TensorProto.FLOAT, [1, 3, 64, 64])],
+            [helper.make_tensor_value_info("y", TensorProto.FLOAT, [1, 1])],
+        )
+        model_proto = helper.make_model(
+            graph, opset_imports=[helper.make_opsetid("", 11)], ir_version=8
+        )
+        onnx.save(model_proto, str(bad_model))
+    # Either refusal is correct and both must be a 503-class error, never a
+    # traceback and never a verdict: unloadable model, or loadable wrong shape.
+    try:
+        LiveAdapter(bad_model)
+    except LivenessError as exc:
+        assert exc.status == 503, exc.status
+        print(f"wrong-shaped liveness model refused at init ({str(exc)[:60]}...)")
+    else:
+        raise AssertionError("wrong-shaped liveness model was accepted")
+    print("error-path self-check OK")
 
 
 if __name__ == "__main__":

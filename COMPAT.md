@@ -39,6 +39,7 @@ Wire format diambil dari `server/backend/insightface_server`:
 |---|---|
 | `bbox.pixels{x,y,width,height}` + `bbox.normalized{left,top,width,height}` | sama |
 | `landmarks` 5 titik, dibulatkan 3 desimal | sama |
+| Rute + layout paket (`api/`, `inference/`, `services/`) | mengikuti upstream; hanya modul yang dipakai |
 | `detection_score` | sama |
 | `quality{score,sharpness,brightness,pose}` | sama (formula `quality.py` upstream) |
 | `request_id` di setiap response | sama |

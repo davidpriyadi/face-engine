@@ -10,6 +10,10 @@ WorkingDirectory=/root/face-api
 Environment=MODELS_DIR=/root/.insightface/models/buffalo_l
 Environment=DET_SIZES=96x96,512x512
 Environment=MAX_CONCURRENCY=4
+# Execution provider. CPU on this box; a GPU host needs onnxruntime-gpu and
+# EXECUTION_PROVIDER=CUDAExecutionProvider (startup refuses CUDA if absent).
+Environment=EXECUTION_PROVIDER=CPUExecutionProvider
+# Environment=CUDA_VISIBLE_DEVICES=0
 # Liveness (anti-spoof): off by default. on = evaluate every face.
 # LIVENESS_MODE=normal blocks fake/unsuitable faces (422), observe only reports.
 Environment=LIVENESS=on

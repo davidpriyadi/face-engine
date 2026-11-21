@@ -8,6 +8,36 @@ tanpa collections/monitors.
 Model: SCRFD `det_10g.onnx` + ArcFace `w600k_r50.onnx` (buffalo_l), 512-dim embedding,
 plus addon `liveness.onnx` (1.4MB, SHA256 dipatok) untuk anti-spoof.
 
+## Struktur
+
+Layout mengikuti `insightface_server` (satu paket per tanggung jawab), hanya bagian
+yang dipakai:
+
+```
+app.py                     entry point uvicorn (app:app)
+faceapi/
+  app.py                   factory: lifespan, middleware, exception handler, router
+  config.py                Settings + validasi env
+  errors.py                ServiceError/ApiError/LivenessError (bawa code+status)
+  api/
+    auth.py                Bearer key opsional, constant-time
+    envelope.py            response + request_id
+    routes.py              4 route HTTP
+  inference/
+    base.py                provider selection, parse_sizes, l2, cosine
+    types.py               dataclass Face
+    concurrency.py         Limiter (bounding)
+    quality.py             sharpness/brightness/pose
+    detector.py            SCRFD multi-size + NMS global
+    recognizer.py          ArcFace + norm_crop
+    liveness.py            addon anti-spoof 80x80
+    engine.py              orkestrasi detect -> liveness -> embed
+  services/
+    images.py              decode upload (batas byte/pixel, EXIF)
+    presentation.py        wire format wajah
+    selection.py           pilih wajah / error liveness
+```
+
 ## Setup
 
 ```bash
@@ -135,7 +165,7 @@ Semua error pakai envelope sama, termasuk `request_id`:
 | `DET_THRESHOLD` / `DET_NMS_THRESHOLD` | `0.5` / `0.4` |
 | `SINGLE_FACE_SELECTION` | `largest` (`center_largest` opsional) |
 | `MAX_CONCURRENCY` | `4` (satu session ONNX per model, dipakai bareng) |
-| `EXECUTION_PROVIDER` | `CPUExecutionProvider` (`CUDAExecutionProvider` didukung) |
+| `EXECUTION_PROVIDER` | `CPUExecutionProvider` (atau `CUDAExecutionProvider`) |
 | `DEFAULT_THRESHOLD` | `0.4` (buat `/v1/compare`) |
 | `MAX_DETECTED_FACES` | `100` |
 | `MAX_IMAGE_BYTES` / `MAX_IMAGE_PIXELS` | `10MB` / `40MP` |
@@ -146,6 +176,42 @@ Semua error pakai envelope sama, termasuk `request_id`:
 | `LIVENESS_COMPARE_SCOPE` | `both` (`source` / `target`) |
 | `LIVENESS_MODEL` | kosong = `<MODELS_DIR>/addons/liveness.onnx` |
 | `API_KEY` | kosong = auth mati |
+
+## GPU / CUDA
+
+Kode sudah siap GPU: provider dipilih dari env, bukan di-hardcode, dan setiap session
+melaporkan provider yang benar-benar dipakai.
+
+1. Ganti wheel ONNX runtime — **jangan** pasang dua sekaligus:
+   ```bash
+   pip uninstall -y onnxruntime
+   pip install onnxruntime-gpu==1.20.1     # butuh CUDA 12 + cuDNN
+   ```
+2. Set provider:
+   ```bash
+   EXECUTION_PROVIDER=CUDAExecutionProvider
+   ```
+3. Verifikasi:
+   ```bash
+   curl -s localhost:9341/v1/system | python -m json.tool | grep -A3 sessions
+   ```
+   `sessions[].providers` harus mulai dengan `CUDAExecutionProvider`. Kalau masih CPU,
+   server menolak start (tidak diam-diam turun ke CPU).
+
+Perilaku yang disengaja:
+- `CUDAExecutionProvider` **tidak tersedia** + diminta → gagal saat startup dengan pesan
+  jelas. Bukan downgrade diam-diam.
+- CUDA tersedia → `CPUExecutionProvider` ditambahkan di akhir daftar sebagai fallback
+  per-node, supaya satu op yang tidak ada di GPU tidak menjatuhkan seluruh request.
+- `ctx_id` tidak dipakai untuk memindah device; session provider yang menentukan.
+  (Versi lama memakai `prepare(-1)` untuk CPU, yang akan membuang GPU.)
+- Liveness ikut provider yang sama, jadi GPU dipakai juga oleh anti-spoof.
+
+Contoh unit systemd GPU:
+```ini
+Environment=EXECUTION_PROVIDER=CUDAExecutionProvider
+Environment=CUDA_VISIBLE_DEVICES=0
+```
 
 ## Test
 
