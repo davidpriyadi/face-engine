@@ -14,8 +14,10 @@ ArcFace `w600k_r50`). Liveness **OFF** sesuai permintaan (benchmark detect/recog
 
 | Metrik | Nilai |
 |---|---|
-| Throughput puncak stabil | **9,3 req/s** (campuran 3 endpoint) |
-| Throughput deteksi saja | **21–23 req/s** (8–32 curl paralel) |
+| Throughput campuran 3 endpoint | **9,3 req/s** |
+| Throughput `/v1/detect` saja | **22,2 req/s** |
+| Throughput `/v1/embeddings` saja | **10,2 req/s** |
+| Throughput `/v1/compare` saja | **5,1 req/s** |
 | Latency detect (idle) | **110 ms** p50 |
 | Latency embeddings (idle) | **260 ms** p50 |
 | Latency compare (idle) | **518 ms** p50 |
@@ -106,18 +108,52 @@ paralelisme datang dari antrean request.
 Deteksi saja (tanpa ArcFace) mencapai **21–23 req/s** — jadi biaya recognition
 (ArcFace 112×112 + 512-dim) adalah bottleneck utama, sekitar 60 % waktu request.
 
-## Interpretasi kapasitas
+## Kapasitas per endpoint (diukur terpisah)
 
-Untuk campuran 3 endpoint (detect + embeddings + compare), satu instance CPU
-12 core ini melayani **~9 request/detik**. Rinciannya:
+Campuran 3 endpoint memberi **~9 req/s**, tapi itu rata-rata yang menyembunyikan
+perbedaan besar. Diukur satu per satu (`ONLY=<endpoint>`, 8 VU, hold 45 detik):
 
-- 1 wajah per gambar
-- gambar uji 250×250 px
-- tanpa liveness
+| Endpoint | Throughput | p50 | p95 | p99 | Yang dikerjakan per request |
+|---|---:|---:|---:|---:|---|
+| `/v1/detect` | **22,2 req/s** | 298 ms | 400 ms | 446 ms | SCRFD 2 skala + NMS + quality |
+| `/v1/embeddings` | **10,2 req/s** | 658 ms | 857 ms | 932 ms | detect + align 112px + ArcFace |
+| `/v1/compare` | **5,1 req/s** | 1.321 ms | 1.643 ms | 1.738 ms | 2× (detect + align + ArcFace) |
 
-Kalau pemakaian nyata hanya `/v1/detect` (misal deteksi di frame video), kapasitas
-naik ke **~22 req/s**. Kalau hanya `/v1/compare` (verifikasi 1:1), turun ke
-**~3 req/s** karena satu request compare = dua kali deteksi + dua kali embedding.
+Latency single-request berurutan (tanpa antrean, 30 sampel):
+
+| Endpoint | avg | p50 | p95 | max |
+|---|---:|---:|---:|---:|
+| detect | 110 ms | 108 ms | 118 ms | 121 ms |
+| embeddings | 260 ms | 254 ms | 277 ms | 304 ms |
+| compare | 529 ms | 519 ms | 572 ms | 622 ms |
+
+### Apa arti angka embeddings
+
+Satu request `/v1/embeddings` = deteksi **+** ArcFace. Selisih latency
+`260 − 110 = 150 ms` adalah biaya ArcFace saja: align `norm_crop(112)` +
+inferensi `w600k_r50` + L2 normalize. Jadi **58 % waktu embeddings adalah recognition**.
+
+Kapasitas naik dari 3,8 req/s (teoretis 1 thread: 1000/260) ke **10,2 req/s** dengan
+3 thread — efisiensi paralel 2,7×, bukan 3×, karena ada serialisasi di decode gambar,
+GIL, dan memori bersama.
+
+Perhatikan latency naik 2,5× (254 → 658 ms p50) untuk mendapat throughput 2,7×.
+Untuk pemakaian interaktif (KYC, absensi) latency ini masih wajar. Untuk batch
+besar, 8 VU/10 rps berarti 1 juta wajah butuh ~27 jam di satu instance CPU ini.
+Di GPU, tahap recognition inilah yang turun paling drastis.
+
+### Perbandingan dengan campuran
+
+| Beban | Throughput | Rata-rata p50 |
+|---|---:|---:|
+| Campuran 1:1:1 | 9,3 req/s | 529 ms |
+| detect saja | 22,2 req/s | 298 ms |
+| embeddings saja | 10,2 req/s | 658 ms |
+| compare saja | 5,1 req/s | 1.321 ms |
+
+Campuran 9,3 req/s lebih rendah dari embeddings-saja 10,2 req/s karena 1/3
+request adalah `compare` yang memakan dua slot kerja. Kalau pemakaian nyata kamu
+mayoritas enroll (embeddings saja), patokan yang benar **10,2 req/s**, bukan 9,3.
 
 ## Batas yang diketahui
 
@@ -142,6 +178,7 @@ bash deploy/install_service.sh     # unit systemd, liveness off
 bash bench/sweep.sh                # cari titik optimal thread/concurrency
 bash bench/final_bench.sh          # smoke + load + stress + soak
 bash bench/latency.sh              # latency single-request
+bash bench/endpoint_bench.sh       # kapasitas per endpoint (ONLY=...), terpisah
 python3 bench/report.py            # tabel dari JSON k6
 bash bench/verify_and_report.sh    # kontrak API + tabel
 ```

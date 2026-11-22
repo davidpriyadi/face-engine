@@ -15,6 +15,9 @@ import encoding from 'k6/encoding';
 const BASE = __ENV.BASE || 'http://127.0.0.1:9341';
 const STAGE = __ENV.STAGE || 'load';
 const MAX_VUS = Number(__ENV.MAX_VUS || 16);
+// ONLY=detect|embeddings|compare pins every iteration to one endpoint, so a single
+// stage measures that endpoint's own capacity instead of the 3-way mix.
+const ONLY = (__ENV.ONLY || '').toLowerCase();
 const STAGES = {
   smoke: [{ duration: '20s', target: 1 }],  // unused for smoke; kept for MSG
   load: [
@@ -106,7 +109,7 @@ function timed(res, trend, tag) {
 }
 
 export default function () {
-  const pick = __ITER % 3;
+  const pick = ONLY === 'detect' ? 0 : ONLY === 'embeddings' ? 1 : ONLY === 'compare' ? 2 : __ITER % 3;
 
   if (pick === 0) {
     const res = timed(
@@ -191,7 +194,7 @@ function textSummary(data) {
   const failed = m.http_req_failed ? (m.http_req_failed.values.rate * 100).toFixed(2) : '0';
   const checks = m.checks ? (m.checks.values.rate * 100).toFixed(2) : '0';
   return [
-    `\n=== stage ${STAGE} | vus max ${MAX_VUS} ===`,
+    `\n=== stage ${STAGE}${ONLY ? ' [' + ONLY + ' only]' : ' [mixed]'} | vus max ${MAX_VUS} ===`,
     `throughput             ${rps} req/s`,
     `failed                 ${failed} %`,
     `checks passed          ${checks} %`,
