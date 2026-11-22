@@ -3,7 +3,8 @@ set -euo pipefail
 export PATH=/opt/faceapi-venv/bin:$PATH
 /opt/faceapi-venv/bin/pip install -q --no-input \
   "numpy>=1.26,<3" "onnxruntime==1.20.1" opencv-python-headless pillow scikit-image \
-  "fastapi==0.115.6" uvicorn python-multipart anyio "insightface==0.7.3" >/tmp/pipface.log 2>&1 || {
+  "fastapi==0.115.6" uvicorn python-multipart anyio "insightface==0.7.3" \
+  httpx >/tmp/pipface.log 2>&1 || {
     echo "PIP FAILED"; tail -30 /tmp/pipface.log; exit 1;
   }
 /opt/faceapi-venv/bin/python - <<'PY'
