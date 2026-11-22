@@ -23,8 +23,10 @@ ArcFace `w600k_r50`). Liveness **OFF** sesuai permintaan (benchmark detect/recog
 | Latency compare (idle) | **518 ms** p50 |
 | Error rate (semua stage) | **0,00 %** |
 | Check pass rate | **100 %** |
-| Peak RSS | **1.076 MB** |
-| Peak CPU | **97,7 %** dari 12 core |
+| RSS idle | **1.148 MB** |
+| RSS di bawah beban | **1.153–1.161 MB** (flat, tidak bocor) |
+| CPU idle | **0,2 %** dari satu core |
+| CPU di bawah beban | **7,8–9,2 core** (77 % dari 12) |
 | Kebocoran memori | tidak terlihat (soak 3 menit, RSS datar) |
 
 ## Konfigurasi akhir
@@ -155,6 +157,69 @@ Campuran 9,3 req/s lebih rendah dari embeddings-saja 10,2 req/s karena 1/3
 request adalah `compare` yang memakan dua slot kerja. Kalau pemakaian nyata kamu
 mayoritas enroll (embeddings saja), patokan yang benar **10,2 req/s**, bukan 9,3.
 
+## Penggunaan CPU dan RAM
+
+Diukur dari `/proc/<pid>/stat` (delta ticks), bukan `ps %cpu` — `ps` melaporkan
+rata-rata sejak proses start, jadi tidak berguna di kondisi idle.
+
+### Idle (service siap, tanpa request)
+
+| Metrik | Nilai |
+|---|---|
+| CPU | **0,2 %** dari satu core |
+| RSS | **1.148 MB** |
+| Threads | 62 (sesudah beban turun ke 28) |
+| Host RAM terpakai | 1.229 MB dari 32.768 MB |
+| Swap | 0 MB |
+
+Komposisi memori (`smaps_rollup`): `Anonymous 1.062 MB` (bobot model + heap arena),
+`Private_Clean 90 MB` (kode), `Shared 8 MB`. Tidak ada swap — tidak ada tekanan memori.
+
+### Di bawah beban (8 VU, sustained 25 detik)
+
+| Endpoint | Throughput | CPU | = core | RSS | Threads |
+|---|---:|---:|---:|---:|---:|
+| detect | 19,4 req/s | 776 % | **7,8** | 1.153 MB | 30 |
+| embeddings | 8,9 req/s | 901 % | **9,0** | 1.155 MB | 30 |
+| compare | 4,5 req/s | 920 % | **9,2** | 1.161 MB | 32 |
+
+**Puncaknya ~9,2 dari 12 core (77 %).** Tiga core menganggur — itu headroom,
+bukan kelaparan CPU: menambah thread tidak menambah throughput (lihat tabel sweep:
+3 thread = 9,0 req/s vs 6 thread = 8,8 req/s).
+
+Sebaran per-core saat beban deteksi tidak rata: 3 core >50 % (dua di antaranya
+100 %), sisanya 2–37 %. Ini normal untuk ORT dengan `intra_op_num_threads=3` —
+thread worker terikat ke core tertentu, jadi kolom "3 core 100 %" dan "total
+9 core" mengukur hal berbeda: 9 core itu **akumulasi waktu**, bukan 9 core yang
+selalu sibuk.
+
+### RAM tidak bocor (uji 3 siklus)
+
+3 siklus × (60 detik beban + 20 detik idle), total ~4 menit:
+
+| Siklus | Setelah beban | Setelah idle | Throughput |
+|---|---:|---:|---:|
+| 1 | 1.160 MB | 1.160 MB | 21,3 req/s |
+| 2 | 1.160 MB | 1.160 MB | 21,4 req/s |
+| 3 | 1.160 MB | 1.160 MB | 21,4 req/s |
+
+RSS **datar sempurna** dan `VmHWM` (puncak) tidak pernah naik lagi setelah siklus
+pertama. Angka 1.148 → 1.160 MB yang terlihat di run pertama adalah retensi
+allocator (arena glibc/ORT naik sekali lalu dipakai ulang), bukan kebocoran.
+Throughput tidak menurun antar siklus — tanda tidak ada fragmentasi yang mengganggu.
+
+### Artinya untuk sizing
+
+- **1 GB per proses worker.** Model 166 MB (ArcFace) + 16 MB (SCRFD), sisanya
+  arena kerja ORT. Dengan `--workers 4` siapkan ~4,5 GB.
+- **Butuh ~9 core untuk puncak throughput.** Sisa 3 core cukup untuk OS + uvicorn.
+- **Tidak butuh RAM besar** — 32 GB jauh berlebih; 4 GB sudah cukup untuk 1 worker.
+- Di GPU, RAM CPU turun (bobot model pindah ke VRAM) tapi RSS proses tetap ~600 MB
+  karena runtime CUDA memetakan konteks.
+
+Reproduksi: `bash bench/resources.sh` (CPU/RAM idle + per endpoint + per-core),
+`bash bench/memdrift.sh` (uji kebocoran 3 siklus).
+
 ## Batas yang diketahui
 
 - **Tanpa GPU.** Semua angka CPU. Dengan CUDA, deteksi biasanya 5–10× lebih cepat,
@@ -179,6 +244,8 @@ bash bench/sweep.sh                # cari titik optimal thread/concurrency
 bash bench/final_bench.sh          # smoke + load + stress + soak
 bash bench/latency.sh              # latency single-request
 bash bench/endpoint_bench.sh       # kapasitas per endpoint (ONLY=...), terpisah
+bash bench/resources.sh            # CPU/RAM idle + per endpoint + per-core
+bash bench/memdrift.sh             # uji kebocoran memori 3 siklus
 python3 bench/report.py            # tabel dari JSON k6
 bash bench/verify_and_report.sh    # kontrak API + tabel
 ```
