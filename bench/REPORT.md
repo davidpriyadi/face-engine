@@ -274,6 +274,53 @@ mengikuti `cores / MAX_CONCURRENCY`, dan di 6 core `threads=2` sama baiknya deng
 
 Reproduksi: `bash bench/cpu_budget.sh` (menyapu 1–12 core; butuh ~12 menit).
 
+## Berapa request konkuren yang sanggup dilayani
+
+8 core, `INTRA_OP_THREADS=3`, `MAX_CONCURRENCY=8`, beban campuran 25 detik per titik.
+"In-flight" = throughput × latency rata-rata (Little's law) — jumlah request yang
+benar-benar sedang diproses bersamaan.
+
+| VU | Throughput | p50 | p95 | p99 | Gagal | In-flight |
+|---:|---:|---:|---:|---:|---:|---:|
+| 2 | 3,2 req/s | 297 ms | 848 ms | 894 ms | 0% | 1,3 |
+| 4 | 4,9 req/s | 470 ms | 1.095 ms | 1.119 ms | 0% | 2,6 |
+| **8** | **6,2 req/s** | **733 ms** | **2.054 ms** | 2.339 ms | **0%** | **5,3** |
+| 12 | 6,5 req/s | 1.071 ms | 2.787 ms | 3.192 ms | 0% | 8,1 |
+| 16 | 6,8 req/s | 1.343 ms | 3.585 ms | 4.426 ms | 0% | 10,9 |
+| 24 | 7,0 req/s | 2.168 ms | 5.139 ms | 6.620 ms | 0% | 16,5 |
+| 32 | 7,2 req/s | 2.819 ms | 6.957 ms | 9.002 ms | 0% | 22,1 |
+
+### Jawaban: 8 konkuren aman, 12 masih wajar, di atas itu antrean
+
+- **8 konkuren** → 6,2 req/s, p95 **2,05 detik**. Ini titik seimbang.
+- **12 konkuren** → 6,5 req/s, p95 2,79 dtk. Tambah 4 VU hanya dapat +0,3 req/s.
+- **16 konkuren** → 6,8 req/s, p95 3,59 dtk. Mulai tidak nyaman.
+- **32 konkuren** → 7,2 req/s, p95 **6,96 dtk**. Throughput naik 16% dari 8 VU
+  tapi latency naik **3,4×**. Ini antrean, bukan kapasitas.
+
+**Tidak ada satu pun request gagal sampai 32 VU** — service tidak menolak, ia
+memperlambat. Itu pilihan desain yang benar untuk API face recognition (lebih baik
+menunggu daripada error), tapi artinya **klien harus punya timeout sendiri**,
+karena server tidak akan menolak.
+
+### Kenapa throughput mentok ~7 req/s
+
+`MAX_CONCURRENCY=8` adalah limiter internal: di atas 8 request paralel, sisanya
+mengantre di semaphore aplikasi — terlihat dari in-flight yang terus naik (5,3 → 22,1)
+sementara throughput stagnan (6,2 → 7,2). Bukan CPU yang habis lebih dulu, tapi
+slot kerja. **Menaikkan `MAX_CONCURRENCY` tidak akan menolong** di 8 core: sweep
+thread sudah menunjukkan ORT jenuh di ~7-8 req/s. Kalau butuh konkuren lebih tinggi
+dengan latency tetap, jalannya GPU.
+
+### Untuk konfigurasi klien
+
+| Target | Konkuren klien | Timeout yang disarankan |
+|---|---:|---:|
+| Latency ketat (p95 < 1 s) | **4** | 10 s |
+| Seimbang (p95 ~2 s) | **8** | 15 s |
+| Throughput maksimum | 12–16 | 30 s |
+| Di atas 16 | jangan | — |
+
 ## Batas yang diketahui
 
 - **Tanpa GPU.** Semua angka CPU. Dengan CUDA, deteksi biasanya 5–10× lebih cepat,
