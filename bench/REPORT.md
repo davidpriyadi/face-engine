@@ -321,6 +321,40 @@ dengan latency tetap, jalannya GPU.
 | Throughput maksimum | 12–16 | 30 s |
 | Di atas 16 | jangan | — |
 
+## RAM per tingkat konkuren
+
+Service di-restart bersih dulu supaya baseline jujur, lalu tiap tingkat konkuren
+diukur 30 detik. RSS dasar saat idle: **565 MB** (bobot model + arena kosong).
+
+| Konkuren | RSS puncak | Selisih dari idle | Threads | Throughput | In-flight | MB per in-flight |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 596 MB | +31 MB | 24 | 2,0 req/s | 0,6 | 51,7 |
+| 4 | 708 MB | +143 MB | 28 | 5,2 req/s | 2,7 | 53,0 |
+| **8** | **853 MB** | **+288 MB** | **32** | **8,1 req/s** | **5,5** | **52,4** |
+| 12 | 890 MB | +325 MB | 36 | 8,7 req/s | 8,3 | 39,2 |
+| 16 | 960 MB | +395 MB | 40 | 9,1 req/s | 11,2 | 35,3 |
+| 32 | 1.113 MB | +548 MB | 57 | 9,7 req/s | 22,6 | 24,2 |
+
+### Jawaban: 8 konkuren = **~853 MB**
+
+Rumus yang cocok dengan data: **RAM ≈ 565 MB + ~52 MB × konkuren**, lalu melandai
+karena arena ORT dipakai ulang (`in-flight` 22,6 hanya menambah 548 MB, bukan 1.176 MB
+kalau benar-benar linear 52 MB/request).
+
+### Yang perlu diwaspadai saat sizing
+
+- **Angka 853 MB itu kondisi baru restart.** Setelah beberapa siklus beban, RSS
+  menetap di **~1,16 GB** (retensi allocator, bukan kebocoran — sudah diuji 3 siklus
+  datar). Untuk sizing pakai **1,2 GB**, jangan 853 MB.
+- **1 GB per worker tetap patokan aman**; 32 GB di mesin uji jauh berlebih.
+- Konkuren 32 memakai 1,1 GB — masih di bawah 2 GB, jadi RAM **bukan** kendala
+  sebelum CPU. Bottleneck tetap CPU/ORT.
+- Threads naik 11 → 57 seiring konkuren. Di atas 32 konkuren, pertumbuhan thread
+  lebih cepat daripada throughput — tanda antrean, konsisten dengan temuan
+  bahwa batas praktis ~8.
+
+Reproduksi: `bash bench/ram_concurrency.sh` (~4 menit, me-restart service dulu).
+
 ## Batas yang diketahui
 
 - **Tanpa GPU.** Semua angka CPU. Dengan CUDA, deteksi biasanya 5–10× lebih cepat,
