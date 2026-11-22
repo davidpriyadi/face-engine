@@ -61,6 +61,7 @@ async def system(request: Request):
                 "max_image_bytes": settings.max_image_bytes,
                 "max_image_pixels": settings.max_image_pixels,
                 "request_timeout_seconds": settings.request_timeout_seconds,
+                "intra_op_threads": settings.intra_op_threads,
                 "liveness": settings.liveness,
                 "liveness_threshold": settings.liveness_threshold,
                 "liveness_mode": settings.liveness_mode,

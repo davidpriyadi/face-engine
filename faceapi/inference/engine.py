@@ -39,6 +39,7 @@ class Engine:
         liveness_path: Path | str | None = None,
         liveness_threshold: float = LIVENESS_DEFAULT_THRESHOLD,
         liveness_mode: str = "normal",
+        intra_op_threads: int = 0,
     ) -> None:
         self.models_dir = Path(models_dir)
         self.det_file = det_file
@@ -52,6 +53,10 @@ class Engine:
         self.liveness_path = Path(liveness_path) if liveness_path else None
         self.liveness_threshold = float(liveness_threshold)
         self.liveness_mode = liveness_mode
+        # 0 = let onnxruntime choose (it picks every core, which then oversubscribes
+        # once max_concurrency requests run side by side). OMP_NUM_THREADS has no
+        # effect on ORT: it must be set on SessionOptions.
+        self.intra_op_threads = int(intra_op_threads)
 
         self._lock = threading.RLock()
         self._limiter: Limiter | None = None
@@ -66,6 +71,11 @@ class Engine:
         options = ort.SessionOptions()
         options.log_severity_level = 3
         options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+        if self.intra_op_threads > 0:
+            options.intra_op_num_threads = self.intra_op_threads
+            # One op at a time: parallel execution inside a request competes with
+            # the other in-flight requests instead of helping.
+            options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
         session = ort.InferenceSession(
             str(path), sess_options=options, providers=list(self.providers)
         )
@@ -170,6 +180,7 @@ class Engine:
                 if self._liveness is not None
                 else {"enabled": False}
             ),
+            "intra_op_threads": self.intra_op_threads or "auto",
             "concurrency": self._limiter.summary() if self._limiter else None,
         }
 

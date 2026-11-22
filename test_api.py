@@ -27,6 +27,7 @@ def settings(**overrides) -> Settings:
         nms_threshold=0.4,
         selection="largest",
         max_concurrency=2,
+        intra_op_threads=0,
         providers=("CPUExecutionProvider",),
         api_key=None,
         default_threshold=0.4,

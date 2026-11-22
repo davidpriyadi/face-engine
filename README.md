@@ -165,6 +165,7 @@ Semua error pakai envelope sama, termasuk `request_id`:
 | `DET_THRESHOLD` / `DET_NMS_THRESHOLD` | `0.5` / `0.4` |
 | `SINGLE_FACE_SELECTION` | `largest` (`center_largest` opsional) |
 | `MAX_CONCURRENCY` | `4` (satu session ONNX per model, dipakai bareng) |
+| `INTRA_OP_THREADS` | `0` = auto (semua core). **Set 3–4 untuk server multiprosesor** — lihat catatan di bawah |
 | `EXECUTION_PROVIDER` | `CPUExecutionProvider` (atau `CUDAExecutionProvider`) |
 | `DEFAULT_THRESHOLD` | `0.4` (buat `/v1/compare`) |
 | `MAX_DETECTED_FACES` | `100` |
@@ -176,6 +177,22 @@ Semua error pakai envelope sama, termasuk `request_id`:
 | `LIVENESS_COMPARE_SCOPE` | `both` (`source` / `target`) |
 | `LIVENESS_MODEL` | kosong = `<MODELS_DIR>/addons/liveness.onnx` |
 | `API_KEY` | kosong = auth mati |
+
+## Tuning CPU (penting)
+
+onnxruntime default memakai **semua core untuk setiap session**. Kalau
+`MAX_CONCURRENCY` > 1, tiap request paralel menambah satu set thread penuh, jadi
+12 core bisa berisi 48 thread yang saling berebut. Hasil benchmark di 12 vCPU:
+
+| `INTRA_OP_THREADS` | `MAX_CONCURRENCY` | throughput | thread OS |
+|---:|---:|---:|---:|
+| auto | 4 | 4,9 req/s | 77 |
+| 4 | 4 | 6,8 req/s | 16 |
+| **3** | **8** | **9,0 req/s** | 11 |
+
+`OMP_NUM_THREADS` **tidak** dihormati onnxruntime; harus `INTRA_OP_THREADS`.
+Patokan awal: `INTRA_OP_THREADS ≈ cores / MAX_CONCURRENCY`, minimal 2.
+Angka lengkap + cara reproduksi: [bench/REPORT.md](bench/REPORT.md).
 
 ## GPU / CUDA
 

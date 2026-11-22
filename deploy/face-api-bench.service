@@ -1,0 +1,24 @@
+[Unit]
+Description=Face API (SCRFD + ArcFace) - benchmark instance
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/face-api
+Environment=MODELS_DIR=/opt/models/buffalo_l
+Environment=DET_SIZES=96x96,512x512
+Environment=MAX_CONCURRENCY=4
+Environment=EXECUTION_PROVIDER=CPUExecutionProvider
+# Liveness OFF: this instance is for concurrency/throughput benchmarking, and the
+# anti-spoof stage would add a per-face cost that has nothing to do with detection
+# or recognition. Turn it on with LIVENESS=on for correctness runs.
+Environment=LIVENESS=off
+Environment=OMP_NUM_THREADS=2
+ExecStart=/opt/faceapi-venv/bin/python -m uvicorn app:app --host 0.0.0.0 --port 9341 --workers 1 --log-level warning
+Restart=on-failure
+RestartSec=3
+KillSignal=SIGINT
+
+[Install]
+WantedBy=multi-user.target

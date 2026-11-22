@@ -44,6 +44,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             nms_threshold=configured.nms_threshold,
             selection=configured.selection,
             max_concurrency=configured.max_concurrency,
+            intra_op_threads=configured.intra_op_threads,
             providers=configured.providers,
             liveness_path=liveness_path,
             liveness_threshold=configured.liveness_threshold,

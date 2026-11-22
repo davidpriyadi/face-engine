@@ -46,6 +46,7 @@ class Settings:
     nms_threshold: float
     selection: str
     max_concurrency: int
+    intra_op_threads: int
     providers: tuple[str, ...]
     api_key: str | None
     default_threshold: float
@@ -75,6 +76,8 @@ class Settings:
             raise ValueError("DET_NMS_THRESHOLD must be in (0, 1]")
         if self.max_concurrency < 1:
             raise ValueError("MAX_CONCURRENCY must be positive")
+        if not 0 <= self.intra_op_threads <= 256:
+            raise ValueError("INTRA_OP_THREADS must be 0 (auto) or 1..256")
         if self.request_timeout_seconds <= 0:
             raise ValueError("REQUEST_TIMEOUT_SECONDS must be positive")
         if not self.providers:
@@ -98,6 +101,7 @@ class Settings:
             nms_threshold=_env_float("DET_NMS_THRESHOLD", DEFAULT_NMS_THRESHOLD),
             selection=os.getenv("SINGLE_FACE_SELECTION", "largest").strip().lower(),
             max_concurrency=_env_int("MAX_CONCURRENCY", 4),
+            intra_op_threads=_env_int("INTRA_OP_THREADS", 0),
             providers=tuple(
                 resolve_providers(
                     (requested,) if requested else DEFAULT_PROVIDERS_FALLBACK
