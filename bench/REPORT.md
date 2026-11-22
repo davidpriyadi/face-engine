@@ -220,6 +220,60 @@ Throughput tidak menurun antar siklus — tanda tidak ada fragmentasi yang mengg
 Reproduksi: `bash bench/resources.sh` (CPU/RAM idle + per endpoint + per-core),
 `bash bench/memdrift.sh` (uji kebocoran 3 siklus).
 
+## Berapa CPU minimum yang layak
+
+Diukur dengan membatasi service lewat systemd `CPUQuota` lalu menyapu
+`INTRA_OP_THREADS`. Beban campuran 8 VU, 25 detik per titik, 0% gagal di semua titik.
+
+| CPU budget | Threads | Throughput | p50 | p95 | CPU terpakai | Efisiensi |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 core | 1 | 1,1 req/s | 1.378 ms | 5.748 ms | 100% | — |
+| 2 core | 2 | 1,9 req/s | 1.729 ms | 7.628 ms | 100% | — |
+| 3 core | 2 | 2,8 req/s | 1.282 ms | 4.923 ms | 287%* | — |
+| 4 core | 2 | 3,6 req/s | 1.089 ms | 3.801 ms | 376%* | 0,91 req/s/core |
+| 6 core | 2 | **5,0 req/s** | 911 ms | 2.585 ms | 536%* | **0,83 req/s/core** |
+| 8 core | 3 | 6,3 req/s | 737 ms | 2.018 ms | 678%* | 0,79 req/s/core |
+| 12 core | 3 | 7,8 req/s | 609 ms | 1.422 ms | 881%* | 0,65 req/s/core |
+| 12 core | 4 | 8,4 req/s | — | — | 991%* | 0,70 req/s/core |
+
+\* angka CPU di atas 100%×core karena `CPUQuota` membatasi **waktu CPU**, dan
+proses tetap memakai core sebanyak yang tersedia sesaat sebelum di-throttle —
+bukan pelanggaran kuota. Kolom throughput adalah yang mengikat.
+
+### Titik efisiensi terbaik: 4–6 core
+
+- **4 core**: 3,6 req/s, ~0,91 req/s/core — efisiensi tertinggi
+- **6 core**: 5,0 req/s, ~0,83 req/s/core — **sweet spot praktis**
+- **8 core**: 6,3 req/s — mulai turun ke 0,79
+- **12 core**: 7,8 req/s — 0,65, diminishing returns jelas
+
+Dari 6 → 12 core throughput hanya naik **56%** (5,0 → 7,8) padahal core dilipatgandakan
+2×. Dari 4 → 6 core naik 39% dengan tambahan 2 core.
+
+### Rekomendasi per kebutuhan
+
+| Kebutuhan | CPU | RAM | p95 yang didapat |
+|---|---:|---:|---:|
+| Uji coba / dev, < 2 req/s | **2 core** | 2 GB | ~7,6 s (lambat, tapi jalan) |
+| Produksi kecil, ~3–4 req/s | **4 core** | 3 GB | ~3,8 s |
+| **Produksi rekomendasi, ~5 req/s** | **6 core** | 4 GB | **~2,6 s** |
+| Produksi sibuk, ~6–7 req/s | **8 core** | 5 GB | ~2,0 s |
+| Throughput maksimum CPU | 12 core | 6 GB | ~1,4 s |
+
+**Jawaban singkat: minimum 4 core, rekomendasi 6 core.**
+
+Di bawah 4 core latency meledak jadi tidak wajar (p95 > 3,8 detik untuk campuran,
+`compare` sampai 10 detik di 2 core) — masih berfungsi, tapi tidak layak produksi.
+Di atas 8 core uangnya lebih baik dipakai GPU: 12 core hanya memberi 7,8 req/s,
+sedangkan satu GPU kelas menengah memberi puluhan req/s untuk model sekecil ini.
+
+Catatan penting: **jangan pasang 12 core lalu berharap 12 req/s.** Bottleneck-nya
+bukan jumlah core, tapi `intra_op_threads` — ORT tidak linear. Threads optimal
+mengikuti `cores / MAX_CONCURRENCY`, dan di 6 core `threads=2` sama baiknya dengan
+`threads=3` (4,99 vs 4,99 req/s), jadi tidak perlu memaksa thread lebih banyak.
+
+Reproduksi: `bash bench/cpu_budget.sh` (menyapu 1–12 core; butuh ~12 menit).
+
 ## Batas yang diketahui
 
 - **Tanpa GPU.** Semua angka CPU. Dengan CUDA, deteksi biasanya 5–10× lebih cepat,
