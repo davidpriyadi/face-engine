@@ -3,13 +3,13 @@
 # Sweep result: INTRA_OP_THREADS=3 + MAX_CONCURRENCY=8 was the throughput knee
 # (9.02 rps vs 4.92 auto). More threads per session starved the other requests.
 set -uo pipefail
-cd /opt/face-api || exit 1
-OUT=/opt/face-api/bench/results
+cd "$(dirname "$0")/.." || exit 1
+OUT="$PWD/bench/results"
 mkdir -p "$OUT"
 THREADS="${THREADS:-3}"
 CONC="${CONC:-8}"
 
-install -m 0644 /opt/face-api/deploy/face-api-bench.service /etc/systemd/system/face-api.service
+install -m 0644 deploy/face-api-bench.service /etc/systemd/system/face-api.service
 sed -i "s/^Environment=MAX_CONCURRENCY=.*/Environment=MAX_CONCURRENCY=${CONC}/" /etc/systemd/system/face-api.service
 sed -i "s/^Environment=OMP_NUM_THREADS=.*/Environment=OMP_NUM_THREADS=${THREADS}/" /etc/systemd/system/face-api.service
 sed -i "/^Environment=INTRA_OP_THREADS=/d" /etc/systemd/system/face-api.service
@@ -44,7 +44,7 @@ run() {
   local stage=$1; shift
   echo "=== $stage $(date +%H:%M:%S)"
   local pid; pid=$(sample "$stage")
-  env STAGE="$stage" "$@" k6 run --quiet bench/bench.js > "$OUT/final-$stage.log" 2>&1
+  env STAGE="$stage" "$@" k6 run --quiet -e EXPORT=1 bench/bench.js > "$OUT/final-$stage.log" 2>&1
   kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
   sed -n '/=== stage/,$p' "$OUT/final-$stage.log" | grep -v '^$'
   echo

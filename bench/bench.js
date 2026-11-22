@@ -173,11 +173,15 @@ export default function () {
 }
 
 export function handleSummary(data) {
-  return {
-    [`/opt/face-api/bench/results/k6-${STAGE}.json`]: JSON.stringify(data, null, 2),
-    [`/tmp/k6-${STAGE}.json`]: JSON.stringify(data, null, 2),
-    stdout: textSummary(data),
-  };
+  const out = { stdout: textSummary(data) };
+  // JSON export is opt-in: k6 cannot create directories, so writing it by default
+  // aborts the whole summary with "no such file or directory" whenever bench/results
+  // is missing (any direct `k6 run bench.js` from a fresh checkout). Scripts that
+  // need the JSON pass -e EXPORT=1 after creating the directory.
+  if (__ENV.EXPORT === '1') {
+    out[`bench/results/k6-${STAGE}.json`] = JSON.stringify(data, null, 2);
+  }
+  return out;
 }
 
 function textSummary(data) {

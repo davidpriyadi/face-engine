@@ -2,7 +2,7 @@
 # Memory drift check: does RSS return to baseline after load stops?
 # A real leak keeps climbing across cycles; allocator retention plateaus.
 set -uo pipefail
-cd /opt/face-api || exit 1
+cd "$(dirname "$0")/.." || exit 1
 PID=$(systemctl show -p MainPID --value face-api)
 rss() { awk '/VmRSS/{printf "%d", $2/1024}' /proc/$PID/status; }
 hwm() { awk '/VmHWM/{printf "%d", $2/1024}' /proc/$PID/status; }

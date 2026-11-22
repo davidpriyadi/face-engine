@@ -4,7 +4,7 @@
 #   (which is the average since process start and therefore useless at idle).
 # - Per-core sampling is started BEFORE the load and stopped AFTER it.
 set -uo pipefail
-cd /opt/face-api || exit 1
+cd "$(dirname "$0")/.." || exit 1
 B=http://127.0.0.1:9341
 PID=$(systemctl show -p MainPID --value face-api)
 HZ=$(getconf CLK_TCK)

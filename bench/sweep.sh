@@ -3,8 +3,8 @@
 # Each combo rebuilds the unit env and restarts the service, then runs a short
 # constant-rate load so combos are comparable.
 set -uo pipefail
-cd /opt/face-api || exit 1
-OUT=/opt/face-api/bench/results
+cd "$(dirname "$0")/.." || exit 1
+OUT="$PWD/bench/results"
 mkdir -p "$OUT"
 # threads:concurrency pairs. "auto" leaves onnxruntime to pick (every core).
 COMBOS="${COMBOS:-auto:4 2:4 3:4 4:4 6:4 3:8 6:8 3:2 6:2}"
@@ -15,7 +15,7 @@ for combo in $COMBOS; do
   [ "$thr" = "auto" ] && thr=0
   tag="t${thr}-c${conc}"
   echo "=== threads=$([ "$thr" = 0 ] && echo auto || echo "$thr") concurrency=${conc}"
-  install -m 0644 /opt/face-api/deploy/face-api-bench.service /etc/systemd/system/face-api.service
+  install -m 0644 deploy/face-api-bench.service /etc/systemd/system/face-api.service
   sed -i "s/^Environment=MAX_CONCURRENCY=.*/Environment=MAX_CONCURRENCY=${conc}/" /etc/systemd/system/face-api.service
   if [ "$thr" = "0" ]; then
     sed -i "/^Environment=INTRA_OP_THREADS=/d" /etc/systemd/system/face-api.service
@@ -31,7 +31,7 @@ for combo in $COMBOS; do
   threads=$(ls /proc/$pid/task 2>/dev/null | wc -l)
 
   # Same short ramp+hold for every combo: comparable sustained throughput.
-  k6 run --quiet -e STAGE=cap -e MAX_VUS="$conc" bench/bench.js \
+  k6 run --quiet -e STAGE=cap -e MAX_VUS="$conc" -e EXPORT=1 bench/bench.js \
       > "$OUT/sweep-$tag.log" 2>&1
 
   if ! grep -q 'throughput' "$OUT/sweep-$tag.log"; then

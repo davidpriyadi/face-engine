@@ -2,7 +2,7 @@
 # RAM cost per concurrency level. Does memory scale with concurrent requests,
 # or is it flat (one shared arena + fixed model weights)?
 set -uo pipefail
-cd /opt/face-api || exit 1
+cd "$(dirname "$0")/.." || exit 1
 B=http://127.0.0.1:9341
 PID=$(systemctl show -p MainPID --value face-api)
 CSV=bench/results/ram-concurrency.csv

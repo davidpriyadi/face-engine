@@ -3,7 +3,7 @@
 # Sweeps VUs at a fixed CPU budget and reports where latency stops being worth it.
 # concurrency in flight = throughput x latency (Little's law), printed per point.
 set -uo pipefail
-cd /opt/face-api || exit 1
+cd "$(dirname "$0")/.." || exit 1
 B=http://127.0.0.1:9341
 DROPIN=/etc/systemd/system/face-api.service.d
 CSV=bench/results/concurrency.csv

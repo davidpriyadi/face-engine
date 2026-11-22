@@ -3,8 +3,8 @@
 # numbers this run actually produced. No fabricated figures: every field is read
 # back from k6 JSON output.
 set -uo pipefail
-cd /opt/face-api || exit 1
-OUT=/opt/face-api/bench/results
+cd "$(dirname "$0")/.." || exit 1
+OUT="$PWD/bench/results"
 
 echo "=== verification: same contract as the dev box"
 python3 - <<'PY'
@@ -23,7 +23,7 @@ def post(p, files, expect):
     assert int(code) == expect, f"{p} returned {code}, wanted {expect}: {body[:200]}"
     return json.loads(body) if body.startswith("{") else {}
 
-S = "/opt/face-api/samples/"
+S = "samples/"
 h = get("/v1/health"); print("  health         ", h["status"], "v", h["version"])
 sysd = get("/v1/system")
 print("  liveness       ", sysd["model"]["liveness"])
@@ -31,7 +31,13 @@ print("  threads/conc   ", sysd["model"]["intra_op_threads"], "/", sysd["model"]
 
 d = post("/v1/detect", {"image": S + "Rob_Lowe_0001.jpg"}, 200)
 f = d["faces"][0]
-assert "liveness" not in f, "liveness must be absent when disabled"
+# The liveness field must match the deployment, not a hardcoded expectation:
+# benchmark hosts run LIVENESS=off, correctness runs have it on.
+live_on = sysd["model"]["liveness"]["enabled"]
+if live_on:
+    assert "liveness" in f, "liveness is enabled but the field is missing"
+else:
+    assert "liveness" not in f, "liveness must be absent when disabled"
 assert len(f["landmarks"]) == 5
 print("  detect bbox    ", f["bbox"]["pixels"], "score", f["detection_score"])
 
@@ -66,7 +72,7 @@ echo
 echo "=== extracting metrics from k6 JSON"
 python3 - <<'PY'
 import json, glob, os
-for path in sorted(glob.glob("/opt/face-api/bench/results/k6-*.json")):
+for path in sorted(glob.glob("bench/results/k6-*.json")):
     stage = os.path.basename(path)[3:-5]
     d = json.load(open(path))
     m = d["metrics"]

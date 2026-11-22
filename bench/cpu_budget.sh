@@ -3,7 +3,7 @@
 # Caps the service to N cores via systemd CPUQuota, sweeps INTRA_OP_THREADS,
 # and measures mixed-endpoint throughput. Answers "how small a box can I buy".
 set -uo pipefail
-cd /opt/face-api || exit 1
+cd "$(dirname "$0")/.." || exit 1
 B=http://127.0.0.1:9341
 UNIT=/etc/systemd/system/face-api.service
 HZ=$(getconf CLK_TCK)

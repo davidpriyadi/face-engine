@@ -254,6 +254,54 @@ install -m755 /tmp/k6-v0.55.0-linux-amd64/k6 /usr/local/bin/k6
 k6 version
 ```
 
+### Soal kode k6-nya
+
+Tidak perlu tulis skrip baru — `bench/bench.js` sudah ada di repo dan ikut
+ter-clone di langkah 2. Isinya:
+
+```
+bench/bench.js          skrip k6 utama (5 stage + 3 mode)
+bench/endpoint_bench.sh kapasitas per endpoint (7a)
+bench/concurrency.sh    batas konkurensi (7b)
+bench/final_bench.sh    smoke/load/stress/soak (7c)
+bench/resources.sh      CPU/RAM (7c)
+bench/latency.sh        latency sekuensial tanpa antrean
+```
+
+`bench/bench.js` punya 5 stage dan 3 tombol env:
+
+| Env | Nilai | Arti |
+|---|---|---|
+| `STAGE` | `smoke` `load` `stress` `soak` `cap` `rate` | pola beban |
+| `ONLY` | `detect` `embeddings` `compare` | kunci ke satu endpoint |
+| `MAX_VUS` | angka | konkuren maksimum |
+| `BASE` | URL | default `http://127.0.0.1:9341` |
+| `EXPORT` | `1` | tulis JSON ke `bench/results/` |
+
+Yang diukur, selain latency: `compare_similarity` (uji determinisme model),
+`compare_similarity_mismatch` (harus 0), `liveness_field_present`, `detect_faces`.
+
+Contoh menjalankan manual, kalau tidak mau lewat skrip:
+
+```bash
+cd /opt/face-api
+mkdir -p bench/results                      # k6 tidak bisa membuat direktori
+
+# 8 konkuren, campuran 3 endpoint, 60 detik
+STAGE=cap MAX_VUS=8 k6 run -e STAGE=cap -e MAX_VUS=8 bench/bench.js
+
+# embeddings saja
+STAGE=cap MAX_VUS=8 ONLY=embeddings k6 run -e STAGE=cap -e MAX_VUS=8 -e ONLY=embeddings bench/bench.js
+
+# kedatangan tetap 5 req/s (lebih mirip trafik nyata)
+STAGE=rate RATE=5 DURATION=60s k6 run -e STAGE=rate -e RATE=5 -e DURATION=60s bench/bench.js
+```
+
+> `EXPORT=1` hanya perlu kalau mau menyimpan JSON untuk `bench/report.py`. Tanpa
+> itu ringkasan tetap tercetak di stdout. Dulu skrip ini selalu menulis JSON ke
+> path absolut `/opt/face-api/...`, yang membuat `k6 run` **gagal total** di
+> checkout mana pun dengan path berbeda — sudah diperbaiki jadi opt-in relatif.
+
 ### 7a. Throughput per endpoint (5 menit)
 
 ```bash

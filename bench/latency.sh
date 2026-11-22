@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Per-endpoint latency without gawk-only functions (mawk has no asort).
 set -uo pipefail
-cd /opt/face-api || exit 1
+cd "$(dirname "$0")/.." || exit 1
 B=http://127.0.0.1:9341
 
 stat() {  # stat <label> <file-of-seconds>
