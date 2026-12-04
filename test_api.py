@@ -35,11 +35,6 @@ def settings(**overrides) -> Settings:
         max_image_bytes=10 * 1024 * 1024,
         max_image_pixels=40_000_000,
         request_timeout_seconds=60.0,
-        liveness=False,
-        liveness_threshold=0.8,
-        liveness_mode="normal",
-        liveness_compare_scope="both",
-        liveness_model=None,
     )
     base.update(overrides)
     return Settings(**base)
@@ -137,77 +132,6 @@ def main() -> None:
             ).status_code
             == 200
         )
-
-    # liveness enabled: response carries liveness, fake blocks embeddings/compare
-    from faceapi.inference.liveness import resolve_model
-
-    model = resolve_model(MODELS)
-    with TestClient(create_app(settings(liveness=True, liveness_model=str(model)))) as client:
-        live = client.post("/v1/detect", files=file("Rob_Lowe_0001.jpg")).json()
-        assert live["faces"][0]["liveness"]["status"] == "ok"
-        assert "live_score" in live["faces"][0]["liveness"]
-
-        embedded = client.post("/v1/embeddings", files=file("Rob_Lowe_0001.jpg"))
-        assert embedded.status_code == 200
-        assert embedded.json()["faces"][0]["liveness"]["is_live"] is True
-
-        # jntm.jpg scores below threshold => fake in normal mode
-        fake = client.post("/v1/embeddings", files=file("jntm.jpg"))
-        assert fake.status_code == 422
-        assert fake.json()["error"]["code"] == "liveness_fake"
-        assert fake.json()["error"]["details"]["liveness"]["is_live"] is False
-
-        compared = client.post(
-            "/v1/compare",
-            files={
-                "source": ("a.jpg", (SAMPLES / "Rob_Lowe_0001.jpg").read_bytes(), "image/jpeg"),
-                "target": ("b.jpg", (SAMPLES / "jntm.jpg").read_bytes(), "image/jpeg"),
-            },
-        )
-        assert compared.status_code == 422
-        assert compared.json()["error"]["details"]["side"] == "target"
-
-        # face clipped by the frame is rejected before the model runs
-        clipped = client.post(
-            "/v1/embeddings",
-            files={
-                "image": (
-                    "clipped.jpg",
-                    cv2.imencode(
-                        ".jpg", cv2.imread(str(SAMPLES / "Rob_Lowe_0001.jpg"))[:, 100:]
-                    )[1].tobytes(),
-                    "image/jpeg",
-                )
-            },
-        )
-        assert clipped.status_code == 422
-        assert clipped.json()["error"]["code"] == "liveness_input_rejected"
-
-        # a failing model must surface as 503, never as a fake verdict
-        from faceapi.inference import liveness as liveness_module
-
-        original = liveness_module.Liveness.predict
-
-        def explode(self, *_args, **_kwargs):
-            raise liveness_module.LivenessError("boom")
-
-        liveness_module.Liveness.predict = explode
-        try:
-            broken = client.post("/v1/embeddings", files=file("Rob_Lowe_0001.jpg"))
-            assert broken.status_code == 503
-            assert broken.json()["error"]["code"] == "liveness_unavailable"
-        finally:
-            liveness_module.Liveness.predict = original
-
-    # observe mode reports the score but still returns the embedding
-    with TestClient(
-        create_app(settings(liveness=True, liveness_model=str(model), liveness_mode="observe"))
-    ) as client:
-        observed = client.post("/v1/embeddings", files=file("jntm.jpg"))
-        assert observed.status_code == 200
-        face = observed.json()["faces"][0]
-        assert face["liveness"]["is_live"] is False
-        assert len(face["embedding"]) == 512
 
     print("api self-check OK")
 

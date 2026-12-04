@@ -39,9 +39,3 @@ class ApiError(ServiceError):
     status = 400
     code = "invalid_request"
 
-
-class LivenessError(ServiceError):
-    """Liveness inference could not run. Never a verdict, always a 503."""
-
-    status = 503
-    code = "liveness_unavailable"

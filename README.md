@@ -2,11 +2,10 @@
 
 Self-hosted face detection / comparison / embeddings. Port dari
 [insightface server](https://github.com/deepinsight/insightface/tree/master/server/backend/insightface_server),
-dipotong jadi 3 endpoint inti + liveness anti-spoof. Tanpa UI, tanpa database,
-tanpa collections/monitors.
+dipotong jadi 4 endpoint inti. Tanpa UI, tanpa database, tanpa collections/monitors.
 
-Model: SCRFD `det_10g.onnx` + ArcFace `w600k_r50.onnx` (buffalo_l), 512-dim embedding,
-plus addon `liveness.onnx` (1.4MB, SHA256 dipatok) untuk anti-spoof.
+Model: SCRFD `det_10g.onnx` + ArcFace `w600k_r50.onnx` (buffalo_l), 512-dim embedding.
+Anti-spoof (liveness) dihapus di branch ini; riwayatnya ada di commit `7b725b2`.
 
 ## Struktur
 
@@ -18,7 +17,7 @@ app.py                     entry point uvicorn (app:app)
 faceapi/
   app.py                   factory: lifespan, middleware, exception handler, router
   config.py                Settings + validasi env
-  errors.py                ServiceError/ApiError/LivenessError (bawa code+status)
+  errors.py                ServiceError/ApiError (bawa code+status)
   api/
     auth.py                Bearer key opsional, constant-time
     envelope.py            response + request_id
@@ -30,12 +29,11 @@ faceapi/
     quality.py             sharpness/brightness/pose
     detector.py            SCRFD multi-size + NMS global
     recognizer.py          ArcFace + norm_crop
-    liveness.py            addon anti-spoof 80x80
-    engine.py              orkestrasi detect -> liveness -> embed
+    engine.py              orkestrasi detect -> embed
   services/
     images.py              decode upload (batas byte/pixel, EXIF)
     presentation.py        wire format wajah
-    selection.py           pilih wajah / error liveness
+    selection.py           pilih wajah atau error
 ```
 
 ## Setup
@@ -75,39 +73,13 @@ Edit `WorkingDirectory`/`ExecStart` di unit kalau path repo bukan `/root/face-ap
 
 | Method | Path | Body | Fungsi |
 |---|---|---|---|
-| GET | `/v1/health` | – | liveness/readiness, tanpa auth |
+| GET | `/v1/health` | – | readiness, tanpa auth |
 | GET | `/v1/system` | – | info model + config aktif |
 | POST | `/v1/detect` | `image`, `max_faces?` | deteksi saja, tanpa embedding |
 | POST | `/v1/embeddings` | `image` | 1 wajah terpilih + embedding 512-dim L2-normalized |
 | POST | `/v1/compare` | `source`, `target`, `threshold?` | cosine similarity + `matched` |
 
 `image`/`source`/`target` = multipart file (JPEG/PNG/WebP/BMP).
-
-## Liveness (anti-spoof)
-
-Mati secara default. Nyalakan dengan `LIVENESS=on`. Model diunduh otomatis sekali ke
-`<MODELS_DIR>/addons/liveness.onnx` (SHA256 `87a9ac1d…c4afdb`), atau set `LIVENESS_MODEL`
-ke path lain.
-
-Tiap wajah mendapat field tambahan:
-
-```json
-"liveness": {"status":"ok","is_live":true,"live_score":0.9843}
-"liveness": {"status":"input_rejected","is_live":null,"live_score":null,
-             "reason":"Insufficient image area around the face for liveness detection. ..."}
-```
-
-- `LIVENESS_MODE=normal` (default): wajah palsu/`input_rejected` **memblokir** pengenalan →
-  HTTP 422 `liveness_fake` / `liveness_input_rejected`, `error.details.liveness` berisi hasilnya.
-- `LIVENESS_MODE=observe`: pengenalan tetap jalan, `liveness` ikut dilaporkan di response.
-- `LIVENESS_COMPARE_SCOPE=both|source|target` menentukan sisi mana yang dicek di `/v1/compare`;
-  error menyertakan `error.details.side`.
-- `LIVENESS_THRESHOLD` default `0.8` (skor probabilitas live dari model).
-- `input_rejected` = crop wajah terlalu banyak keluar frame (>30% area hilang), jadi model
-  tidak diberi piksel padding palsu. Bukan error model, cukup minta user mundur dari kamera.
-
-`/v1/detect` **tidak** diblokir: liveness tetap dilaporkan per wajah supaya caller bisa
-melihat skor walau wajahnya palsu.
 
 ## Contoh
 
@@ -149,10 +121,7 @@ Semua error pakai envelope sama, termasuk `request_id`:
 | 413 | `image_too_large` | byte > `MAX_IMAGE_BYTES` atau pixel > `MAX_IMAGE_PIXELS` |
 | 422 | `invalid_image` | bukan JPEG/PNG/WebP/BMP atau gagal decode |
 | 422 | `face_not_found` | tidak ada wajah terdeteksi (embeddings/compare) |
-| 422 | `liveness_fake` | liveness aktif mode normal, wajah terdeteksi palsu |
-| 422 | `liveness_input_rejected` | crop wajah keluar frame >30%, tak bisa dinilai |
 | 503 | `request_timeout` | lewat `REQUEST_TIMEOUT_SECONDS` |
-| 503 | `liveness_unavailable` | model liveness gagal dijalankan |
 | 500 | `internal_error` | bug tak terduga |
 
 ## Konfigurasi (env)
@@ -171,11 +140,6 @@ Semua error pakai envelope sama, termasuk `request_id`:
 | `MAX_DETECTED_FACES` | `100` |
 | `MAX_IMAGE_BYTES` / `MAX_IMAGE_PIXELS` | `10MB` / `40MP` |
 | `REQUEST_TIMEOUT_SECONDS` | `30` |
-| `LIVENESS` | `off` (`on` = evaluasi tiap wajah) |
-| `LIVENESS_THRESHOLD` | `0.8` |
-| `LIVENESS_MODE` | `normal` (`observe` = lapor saja) |
-| `LIVENESS_COMPARE_SCOPE` | `both` (`source` / `target`) |
-| `LIVENESS_MODEL` | kosong = `<MODELS_DIR>/addons/liveness.onnx` |
 | `API_KEY` | kosong = auth mati |
 
 ## Tuning CPU (penting)
@@ -202,7 +166,7 @@ melaporkan provider yang benar-benar dipakai.
 1. Ganti wheel ONNX runtime — **jangan** pasang dua sekaligus:
    ```bash
    pip uninstall -y onnxruntime
-   pip install onnxruntime-gpu==1.20.1     # butuh CUDA 12 + cuDNN
+   pip install onnxruntime-gpu==1.20.2     # butuh CUDA 12 + cuDNN 9
    ```
 2. Set provider:
    ```bash
@@ -222,7 +186,6 @@ Perilaku yang disengaja:
   per-node, supaya satu op yang tidak ada di GPU tidak menjatuhkan seluruh request.
 - `ctx_id` tidak dipakai untuk memindah device; session provider yang menentukan.
   (Versi lama memakai `prepare(-1)` untuk CPU, yang akan membuang GPU.)
-- Liveness ikut provider yang sama, jadi GPU dipakai juga oleh anti-spoof.
 
 Contoh unit systemd GPU:
 ```ini
@@ -233,8 +196,8 @@ Environment=CUDA_VISIBLE_DEVICES=0
 ## Test
 
 ```bash
-python test_engine.py   # engine vs model_zoo ground truth + liveness checks
-python test_api.py      # endpoint, error contract, auth, liveness normal/observe
+python test_engine.py   # engine vs model_zoo ground truth + provider checks
+python test_api.py      # endpoint, error contract, auth
 ```
 
 Butuh model ada di `MODELS_DIR`. Gambar uji di `samples/` (dari repo insightface, MIT).

@@ -6,9 +6,10 @@ python-multipart==0.0.20
 anyio>=4
 insightface==0.7.3
 opencv-python-headless==4.11.0.86
-scikit-image==0.25.0
 pillow==11.1.0
 numpy==1.26.4
+# Test-only: httpx is what starlette TestClient needs.
+httpx
 
 # Exactly one ONNX runtime, never both: onnxruntime-gpu already ships the CPU
 # provider, so installing the CPU wheel next to it shadows the GPU one.

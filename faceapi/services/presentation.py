@@ -43,5 +43,4 @@ def face_payload(face: Face, width: int, height: int) -> dict[str, object]:
             "brightness": brightness,
             "pose": pose,
         },
-        **({"liveness": dict(face.liveness)} if face.liveness is not None else {}),
     }

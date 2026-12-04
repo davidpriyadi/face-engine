@@ -1,4 +1,4 @@
-"""Inference primitives: ONNX sessions, detection, recognition, liveness."""
+"""Inference primitives: ONNX sessions, detection, recognition."""
 
 from .base import (
     DEFAULT_DET_THRESHOLD,

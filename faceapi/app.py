@@ -16,9 +16,8 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from . import __version__
 from .api import routes
 from .config import Settings
-from .errors import ApiError, LivenessError, ServiceError
+from .errors import ApiError, ServiceError
 from .inference.engine import Engine
-from .inference.liveness import resolve_model
 
 LOGGER = logging.getLogger("faceapi")
 
@@ -32,9 +31,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         logging.basicConfig(
             level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s"
         )
-        liveness_path = None
-        if configured.liveness:
-            liveness_path = resolve_model(configured.models_dir, configured.liveness_model)
         engine = Engine(
             models_dir=configured.models_dir,
             det_file=configured.det_file,
@@ -46,9 +42,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             max_concurrency=configured.max_concurrency,
             intra_op_threads=configured.intra_op_threads,
             providers=configured.providers,
-            liveness_path=liveness_path,
-            liveness_threshold=configured.liveness_threshold,
-            liveness_mode=configured.liveness_mode,
         )
         engine.startup()
         app.state.engine = engine
@@ -66,7 +59,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         version=__version__,
         description=(
             "Self-hosted face detection, comparison and embeddings "
-            "(SCRFD + ArcFace), with optional liveness."
+            "(SCRFD + ArcFace)."
         ),
         lifespan=lifespan,
     )
@@ -92,9 +85,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.exception_handler(ServiceError)
     async def service_error(request: Request, exc: ServiceError):
-        if isinstance(exc, LivenessError):
-            # Model fault, not a verdict: never report fake for an inference failure.
-            LOGGER.exception("liveness_inference_failed")
         return JSONResponse(
             status_code=exc.status, content=exc.body(request.state.request_id)
         )

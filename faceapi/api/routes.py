@@ -62,10 +62,6 @@ async def system(request: Request):
                 "max_image_pixels": settings.max_image_pixels,
                 "request_timeout_seconds": settings.request_timeout_seconds,
                 "intra_op_threads": settings.intra_op_threads,
-                "liveness": settings.liveness,
-                "liveness_threshold": settings.liveness_threshold,
-                "liveness_mode": settings.liveness_mode,
-                "liveness_compare_scope": settings.liveness_compare_scope,
             },
         },
     )
@@ -120,24 +116,21 @@ async def compare(
         read_upload(source, settings), read_upload(target, settings)
     )
     # LIVENESS_COMPARE_SCOPE decides which side is evaluated: both, source, target.
-    scope = settings.liveness_compare_scope
     engine = _engine(request)
     source_faces = await _run(
         engine.analyze,
         source_loaded.pixels,
         require_embeddings=True,
         single_face=True,
-        apply_liveness=scope in ("both", "source"),
     )
     target_faces = await _run(
         engine.analyze,
         target_loaded.pixels,
         require_embeddings=True,
         single_face=True,
-        apply_liveness=scope in ("both", "target"),
     )
-    source_face = require_usable_face(source_faces, mode=settings.liveness_mode, side="source")
-    target_face = require_usable_face(target_faces, mode=settings.liveness_mode, side="target")
+    source_face = require_usable_face(source_faces, side="source")
+    target_face = require_usable_face(target_faces, side="target")
     score = cosine_similarity(source_face.embedding, target_face.embedding)
     selected = settings.default_threshold if threshold is None else threshold
     source_h, source_w = source_loaded.pixels.shape[:2]
@@ -164,7 +157,7 @@ async def embeddings(request: Request, image: UploadFile = File(...)):
     loaded: Loaded = await read_upload(image, settings)
     engine = _engine(request)
     faces = await _run(engine.analyze, loaded.pixels, require_embeddings=True, single_face=True)
-    face = require_usable_face(faces, mode=settings.liveness_mode)
+    face = require_usable_face(faces)
     height, width = loaded.pixels.shape[:2]
     return payload(
         request,
