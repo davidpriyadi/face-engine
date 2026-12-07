@@ -1,5 +1,5 @@
-# Runtime deps. Install with: pip install -r requirements.txt
-# insightface pulls its own ONNX model zoo (SCRFD/ArcFace wrappers).
+# Runtime deps for both backends (insightface + dlib).
+# Install with: pip install -r requirements.txt
 fastapi==0.115.6
 uvicorn==0.34.0
 python-multipart==0.0.20
@@ -8,6 +8,9 @@ insightface==0.7.3
 opencv-python-headless==4.11.0.86
 pillow==11.1.0
 numpy==1.26.4
+# Official dlib source distribution. Requires CMake + a C++ compiler/toolchain.
+# dlib-bin (third-party prebuilt wheel) is intentionally not used.
+dlib==20.0.1
 # Test-only: httpx is what starlette TestClient needs.
 httpx
 

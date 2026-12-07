@@ -14,8 +14,8 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from faceapi.inference.base import cosine_similarity, parse_sizes  # noqa: E402
-from faceapi.inference.engine import Engine  # noqa: E402
+from engines.insightface.inference.base import cosine_similarity, parse_sizes  # noqa: E402
+from engines.insightface.inference.engine import Engine  # noqa: E402
 
 MODELS = Path(os.getenv("MODELS_DIR", "/root/.insightface/models/buffalo_l"))
 SAMPLES = Path(__file__).resolve().parent / "samples"
@@ -115,7 +115,7 @@ def main() -> None:
 
 def provider_checks() -> None:
     """Provider selection must be explicit, never a silent downgrade."""
-    from faceapi.inference.base import CUDA_PROVIDER, available_providers, resolve_providers
+    from engines.insightface.inference.base import CUDA_PROVIDER, available_providers, resolve_providers
 
     present = available_providers()
     print(f"providers available: {present}")

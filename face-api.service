@@ -7,6 +7,7 @@ Wants=network-online.target
 Type=simple
 # Sesuaikan dua baris ini dengan lokasi repo dan interpreter Anda.
 WorkingDirectory=/root/face-api
+Environment=FACE_BACKEND=insightface
 Environment=MODELS_DIR=/root/.insightface/models/buffalo_l
 Environment=DET_SIZES=96x96,512x512
 Environment=MAX_CONCURRENCY=4

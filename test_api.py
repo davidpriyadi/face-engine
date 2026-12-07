@@ -10,8 +10,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from faceapi.app import create_app  # noqa: E402
-from faceapi.config import Settings  # noqa: E402
+from engines.insightface.app import create_app  # noqa: E402
+from engines.insightface.config import Settings  # noqa: E402
 
 SAMPLES = Path(__file__).resolve().parent / "samples"
 MODELS = Path(os.getenv("MODELS_DIR", "/root/.insightface/models/buffalo_l"))

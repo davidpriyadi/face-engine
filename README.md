@@ -2,38 +2,52 @@
 
 Self-hosted face detection / comparison / embeddings. Port dari
 [insightface server](https://github.com/deepinsight/insightface/tree/master/server/backend/insightface_server),
-dipotong jadi 4 endpoint inti. Tanpa UI, tanpa database, tanpa collections/monitors.
+dipotong jadi lima route inti. Tanpa UI, tanpa database, tanpa collections/monitors.
 
 Model: SCRFD `det_10g.onnx` + ArcFace `w600k_r50.onnx` (buffalo_l), 512-dim embedding.
-Anti-spoof (liveness) dihapus di branch ini; riwayatnya ada di commit `7b725b2`.
+Backend dlib juga tersedia; API/service-nya sama, lihat [DLIB.md](DLIB.md).
 
 ## Struktur
 
-Layout mengikuti `insightface_server` (satu paket per tanggung jawab), hanya bagian
-yang dipakai:
+API dan service logic dipakai bersama di `core/`; backend hanya mengimplementasikan
+kontrak inference (`core/contracts.py`):
 
 ```
-app.py                     entry point uvicorn (app:app)
-faceapi/
+app.py                     entry point; FACE_BACKEND=insightface|dlib|multi
+app_multi.py               entry point satu port, dua prefix
+core/
+  contracts.py             protocol Backend + Settings
   app.py                   factory: lifespan, middleware, exception handler, router
-  config.py                Settings + validasi env
+  types.py                 dataclass Face (backend-neutral)
   errors.py                ServiceError/ApiError (bawa code+status)
+  concurrency.py           Limiter (bounding)
+  quality.py               sharpness/brightness/pose
   api/
     auth.py                Bearer key opsional, constant-time
     envelope.py            response + request_id
-    routes.py              4 route HTTP
-  inference/
-    base.py                provider selection, parse_sizes, l2, cosine
-    types.py               dataclass Face
-    concurrency.py         Limiter (bounding)
-    quality.py             sharpness/brightness/pose
-    detector.py            SCRFD multi-size + NMS global
-    recognizer.py          ArcFace + norm_crop
-    engine.py              orkestrasi detect -> embed
+    routes.py              5 route HTTP (dipakai semua backend)
   services/
     images.py              decode upload (batas byte/pixel, EXIF)
     presentation.py        wire format wajah
     selection.py           pilih wajah atau error
+engines/
+  insightface/             backend SCRFD + ArcFace
+    app.py                 factory backend
+    config.py              Settings + validasi env
+    inference/
+      base.py              provider selection, parse_sizes, l2, cosine
+      detector.py          SCRFD multi-size + NMS global
+      recognizer.py        ArcFace + norm_crop
+      engine.py            orkestrasi detect -> embed + similarity
+  dlib/                    backend dlib
+    app.py                 factory backend
+    config.py              DlibSettings + env DLIB_*
+    inference/
+      base.py              distance similarity
+      types.py             state 68 landmark khusus dlib
+      detector.py          HOG/CNN + 68-point landmarks
+      recognizer.py        dlib ResNet 128-dim
+      engine.py            orkestrasi detect -> embed + similarity
 ```
 
 ## Setup
@@ -41,6 +55,15 @@ faceapi/
 ```bash
 python -m venv .venv && . .venv/bin/activate
 pip install -r requirements.txt
+```
+
+`dlib` dibuild dari source official, jadi butuh **CMake + compiler C++**:
+
+```bash
+# Debian/Ubuntu
+sudo apt-get install -y build-essential cmake libopenblas-dev liblapack-dev libx11-dev
+# macOS
+brew install cmake
 ```
 
 Model buffalo_l (~330MB, tidak di-commit) diunduh sekali:
@@ -54,10 +77,41 @@ Atau taruh manual: `det_10g.onnx` + `w600k_r50.onnx` di satu direktori, lalu set
 ## Jalan
 
 ```bash
+# FACE_BACKEND=insightface (default), dlib, atau multi
 python -m uvicorn app:app --host 0.0.0.0 --port 9341
 ```
 
 Swagger: `http://<ip-vm>:9341/docs`
+
+### Satu port, dua backend
+
+`FACE_BACKEND=multi` menjalankan InsightFace dan dlib dalam **satu proses** dan
+**satu port**, dengan path terpisah:
+
+```text
+http://host:9341/insightface/v1/detect
+http://host:9341/dlib/v1/detect
+```
+
+Environment yang sama sudah mencakup kedua backend (`requirements.txt`):
+
+```bash
+FACE_BACKEND=multi \
+  MODELS_DIR="$HOME/.insightface/models/buffalo_l" \
+  DLIB_MODELS_DIR="$HOME/.dlib-face/models" \
+  python -m uvicorn app:app --host 0.0.0.0 --port 9341
+```
+
+Test mode gabungan:
+
+```bash
+MODELS_DIR="$HOME/.insightface/models/buffalo_l" \
+DLIB_MODELS_DIR="$HOME/.dlib-face/models" \
+.venv/bin/python test_multi_api.py
+```
+
+Docker default sudah menjalankan mode multi ini; CPU/GPU hanya berbeda saat
+build/run (lihat bagian Docker di bawah).
 
 Sebagai service permanen (biar hidup lagi tiap reboot):
 
@@ -68,6 +122,101 @@ systemctl daemon-reload && systemctl enable --now face-api
 
 Edit `WorkingDirectory`/`ExecStart` di unit kalau path repo bukan `/root/face-api`.
 
+Untuk backend **dlib** yang terpisah (paket, config, port, dan Dockerfile sendiri),
+lihat [DLIB.md](DLIB.md).
+
+## Docker
+
+Satu `Dockerfile` untuk service gabungan. Gambar default menjalankan kedua backend
+di satu port:
+
+```text
+/insightface/v1/*
+/dlib/v1/*
+```
+
+Model buffalo_l dan model dlib diunduh saat **build** dan ikut ke dalam image.
+Build pertama lebih lama karena `dlib==20.0.1` official dikompilasi dari source
+(CMake + compiler), bukan memakai wheel pihak ketiga.
+
+### CPU
+
+```bash
+docker build -t face-api:cpu .
+docker run --rm -p 9341:9341 face-api:cpu
+```
+
+Swagger: `http://127.0.0.1:9341/docs`
+
+Aggregate health (tanpa auth): `http://127.0.0.1:9341/health`
+
+### GPU
+
+Butuh NVIDIA Container Toolkit, CUDA 12, dan cuDNN 9:
+
+```bash
+docker build \
+  --build-arg BASE_IMAGE=nvidia/cuda:12.4.1-cudnn-runtime-ubuntu22.04 \
+  --build-arg BUILDER_BASE_IMAGE=nvidia/cuda:12.4.1-cudnn-devel-ubuntu22.04 \
+  --build-arg ONNXRUNTIME_PACKAGE=onnxruntime-gpu==1.20.2 \
+  --build-arg DLIB_USE_CUDA=ON \
+  --build-arg CUDAARCHS='75;80;86;89' \
+  -t face-api:gpu .
+
+docker run --rm --gpus all \
+  -e EXECUTION_PROVIDER=CUDAExecutionProvider \
+  -p 9341:9341 face-api:gpu
+```
+
+Image GPU tetap punya `CPUExecutionProvider`; tanpa `--gpus`, set
+`EXECUTION_PROVIDER=CPUExecutionProvider`.
+
+Catatan: `onnxruntime-gpu` hanya tersedia untuk **linux/amd64**. Di Apple Silicon,
+build CPU lebih sederhana; build GPU memerlukan `--platform linux/amd64` dan
+emulasi, dan tidak bisa mengakses GPU Mac (tidak ada NVIDIA CUDA).
+
+`DLIB_USE_CUDA=ON` membuat dlib dikompilasi dengan CUDA (butuh builder CUDA
+**devel**). Operasi dlib yang tidak punya implementasi CUDA tetap berjalan di CPU.
+`CUDAARCHS` harus sesuai GPU target: T4 `75`, A100 `80`, A10/L4 `86`/`89`,
+H100 `90`.
+
+### Override / mount model
+
+```bash
+# ganti URL download saat build
+docker build \
+  --build-arg BUFFALO_URL=https://mirror-contoh/buffalo_l.zip \
+  --build-arg SHAPE_PREDICTOR_URL=https://mirror/shape.dat.bz2 \
+  -t face-api:cpu .
+
+# atau pakai model dari host
+docker run --rm -p 9341:9341 \
+  -v "$HOME/.insightface/models/buffalo_l:/models/buffalo_l:ro" \
+  -v "$HOME/.dlib-face/models:/models/dlib:ro" \
+  face-api:cpu
+```
+
+Env runtime: `API_KEY`, `MAX_CONCURRENCY`, `INTRA_OP_THREADS`, `DET_SIZES`,
+`EXECUTION_PROVIDER`, `FACE_BACKEND`, `DLIB_*`. Contoh:
+
+```bash
+docker run --rm -p 9341:9341 \
+  -e API_KEY=rahasia \
+  -e MAX_CONCURRENCY=4 \
+  -e INTRA_OP_THREADS=0 \
+  -e DLIB_DETECTOR=hog \
+  face-api:cpu
+```
+
+Single-backend mode tetap bisa dari image yang sama:
+
+```bash
+# insightface saja, path /v1/*
+docker run --rm -p 9341:9341 -e FACE_BACKEND=insightface face-api:cpu
+
+# dlib saja, path /v1/* (port host 9342)
+docker run --rm -p 9342:9341 -e FACE_BACKEND=dlib face-api:cpu
+```
 
 ## Endpoint
 
@@ -76,10 +225,13 @@ Edit `WorkingDirectory`/`ExecStart` di unit kalau path repo bukan `/root/face-ap
 | GET | `/v1/health` | – | readiness, tanpa auth |
 | GET | `/v1/system` | – | info model + config aktif |
 | POST | `/v1/detect` | `image`, `max_faces?` | deteksi saja, tanpa embedding |
-| POST | `/v1/embeddings` | `image` | 1 wajah terpilih + embedding 512-dim L2-normalized |
-| POST | `/v1/compare` | `source`, `target`, `threshold?` | cosine similarity + `matched` |
+| POST | `/v1/embeddings` | `image` | 1 wajah terpilih + embedding (512-dim InsightFace / 128-dim dlib) |
+| POST | `/v1/compare` | `source`, `target`, `threshold?` | similarity sesuai backend + `matched` |
 
 `image`/`source`/`target` = multipart file (JPEG/PNG/WebP/BMP).
+
+Di mode multi (default Docker), prefix semua path dengan `/insightface` atau
+`/dlib`, misalnya `/insightface/v1/detect` atau `/dlib/v1/compare`.
 
 ## Contoh
 
@@ -156,7 +308,6 @@ onnxruntime default memakai **semua core untuk setiap session**. Kalau
 
 `OMP_NUM_THREADS` **tidak** dihormati onnxruntime; harus `INTRA_OP_THREADS`.
 Patokan awal: `INTRA_OP_THREADS ≈ cores / MAX_CONCURRENCY`, minimal 2.
-Angka lengkap + cara reproduksi: [bench/REPORT.md](bench/REPORT.md).
 
 ## GPU / CUDA
 
@@ -197,10 +348,22 @@ Environment=CUDA_VISIBLE_DEVICES=0
 
 ```bash
 python test_engine.py   # engine vs model_zoo ground truth + provider checks
-python test_api.py      # endpoint, error contract, auth
+python test_api.py      # endpoint, error contract, auth (insightface)
+
+# backend dlib
+DLIB_MODELS_DIR="$HOME/.dlib-face/models" python test_dlib_api.py
+
+# satu proses, dua prefix
+MODELS_DIR="$HOME/.insightface/models/buffalo_l" \
+DLIB_MODELS_DIR="$HOME/.dlib-face/models" \
+python test_multi_api.py
+
+# hit kedua backend bersamaan
+BASE=http://127.0.0.1:9344 python test_multi_concurrent.py
 ```
 
-Butuh model ada di `MODELS_DIR`. Gambar uji di `samples/` (dari repo insightface, MIT).
+Butuh model ada di `MODELS_DIR` / `DLIB_MODELS_DIR`. Gambar uji di `samples/`
+(dari repo insightface, MIT).
 
 ## Kompatibilitas dengan InsightFace
 

@@ -1,0 +1,14 @@
+.git
+.gitignore
+.venv*
+venv
+models
+__pycache__
+*.pyc
+*.log
+.env
+.DS_Store
+bench
+deploy
+samples
+test_*.py
