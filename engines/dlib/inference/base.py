@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
-DEFAULT_DETECTOR = "hog"
+DEFAULT_DETECTOR = "cnn"
 DEFAULT_UPSAMPLE = 1
 DEFAULT_NUM_JITTERS = 0
 DEFAULT_DETECTION_THRESHOLD = 0.0

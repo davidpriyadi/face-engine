@@ -139,7 +139,7 @@ Override model URL memakai `--build-arg SHAPE_PREDICTOR_URL=...`.
 | `DLIB_MODELS_DIR` | `/models/dlib` | direktori tiga file model |
 | `DLIB_SHAPE_PREDICTOR_FILE` | `shape_predictor_68_face_landmarks.dat` | nama file landmark |
 | `DLIB_RECOGNIZER_FILE` | `dlib_face_recognition_resnet_model_v1.dat` | nama file embedding |
-| `DLIB_DETECTOR` | `hog` | `hog` atau `cnn` |
+| `DLIB_DETECTOR` | `cnn` | `cnn` (GPU) atau `hog` (CPU) |
 | `DLIB_CNN_MODEL_FILE` | `mmod_human_face_detector.dat` | dipakai kalau detector `cnn` |
 | `DLIB_UPSAMPLE` | `1` | upsample detector HOG/CNN |
 | `DLIB_DETECTION_THRESHOLD` | `0.0` | skor minimum deteksi |
