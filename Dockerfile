@@ -1,28 +1,28 @@
 # syntax=docker/dockerfile:1.7
 #
-# One Dockerfile, one image family. The same container serves both backends:
+# One Dockerfile, GPU by default. The same image family serves both backends:
 #
-#   CPU:  docker build -t face-api:cpu .
-#         docker run -p 9341:9341 face-api:cpu
+#   GPU (default):
+#         docker build -t face-api:gpu .
+#         docker run --gpus all -p 9341:9341 face-api:gpu
 #
-#   CUDA (InsightFace ONNX + dlib compiled with CUDA):
+#   CPU (override):
 #         docker build \
-#           --build-arg BASE_IMAGE=nvidia/cuda:12.4.1-cudnn-runtime-ubuntu22.04 \
-#           --build-arg BUILDER_BASE_IMAGE=nvidia/cuda:12.4.1-cudnn-devel-ubuntu22.04 \
-#           --build-arg ONNXRUNTIME_PACKAGE=onnxruntime-gpu==1.20.2 \
-#           --build-arg DLIB_USE_CUDA=ON \
-#           --build-arg CUDAARCHS='75;80;86;89' \
-#           -t face-api:cuda .
-#         docker run --gpus all \
-#           -e EXECUTION_PROVIDER=CUDAExecutionProvider \
-#           -p 9341:9341 face-api:cuda
+#           --build-arg BASE_IMAGE=python:3.10-slim-bookworm \
+#           --build-arg BUILDER_BASE_IMAGE=python:3.10-slim-bookworm \
+#           --build-arg ONNXRUNTIME_PACKAGE=onnxruntime==1.20.1 \
+#           --build-arg DLIB_USE_CUDA=OFF \
+#           -t face-api:cpu .
+#         docker run -p 9341:9341 \
+#           -e EXECUTION_PROVIDER=CPUExecutionProvider \
+#           -e DLIB_DETECTOR=hog face-api:cpu
 #
 # CUDAARCHS must match the target GPU (T4=75, A100=80, A10/L4=86/89, H100=90).
-# The CUDA image also contains the CPU provider, so it can run without --gpus if
-# EXECUTION_PROVIDER is left at CPUExecutionProvider.
+# The GPU image also contains the CPU provider, so it can run without --gpus if
+# EXECUTION_PROVIDER is overridden to CPUExecutionProvider.
 
-ARG BASE_IMAGE=python:3.10-slim-bookworm
-ARG BUILDER_BASE_IMAGE=python:3.10-slim-bookworm
+ARG BASE_IMAGE=nvidia/cuda:12.4.1-cudnn-runtime-ubuntu22.04
+ARG BUILDER_BASE_IMAGE=nvidia/cuda:12.4.1-cudnn-devel-ubuntu22.04
 
 # ---------------------------------------------------------------------------
 # Both model sets are baked into the image.
@@ -60,8 +60,8 @@ RUN apt-get update \
 # ---------------------------------------------------------------------------
 FROM ${BUILDER_BASE_IMAGE} AS builder
 
-ARG ONNXRUNTIME_PACKAGE=onnxruntime==1.20.1
-ARG DLIB_USE_CUDA=OFF
+ARG ONNXRUNTIME_PACKAGE=onnxruntime-gpu==1.20.2
+ARG DLIB_USE_CUDA=ON
 ARG CUDAARCHS=75;80;86;89
 ARG DEBIAN_FRONTEND=noninteractive
 
@@ -107,10 +107,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     MODELS_DIR=/models/buffalo_l \
     DLIB_MODELS_DIR=/models/dlib \
     DET_SIZES=96x96,512x512 \
-    EXECUTION_PROVIDER=CPUExecutionProvider \
-    MAX_CONCURRENCY=4 \
-    INTRA_OP_THREADS=0 \
-    DLIB_DETECTOR=hog \
+    EXECUTION_PROVIDER=CUDAExecutionProvider \
+    MAX_CONCURRENCY=8 \
+    INTRA_OP_THREADS=2 \
+    DLIB_DETECTOR=cnn \
     DLIB_UPSAMPLE=1 \
     DLIB_MAX_CONCURRENCY=1 \
     DLIB_DEFAULT_THRESHOLD=0.4

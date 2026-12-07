@@ -57,9 +57,14 @@ bzip2 -d ./*.bz2
 ```bash
 python -m venv .venv
 . .venv/bin/activate
+
+# Linux GPU (CUDA 12 + cuDNN 9): onnxruntime-gpu + dlib CUDA
+DLIB_USE_CUDA=1 pip install -r requirements.txt
+
+# macOS / CPU-only
 pip install -r requirements.txt
 
-FACE_BACKEND=dlib DLIB_MODELS_DIR="$HOME/.dlib-face/models" \
+FACE_BACKEND=dlib DLIB_MODELS_DIR="$HOME/.dlib-face/models" DLIB_DETECTOR=cnn \
   python -m uvicorn app:app --host 0.0.0.0 --port 9342
 ```
 
@@ -80,6 +85,8 @@ Swagger: `http://127.0.0.1:9342/docs`
 FACE_BACKEND=multi \
   MODELS_DIR="$HOME/.insightface/models/buffalo_l" \
   DLIB_MODELS_DIR="$HOME/.dlib-face/models" \
+  EXECUTION_PROVIDER=CUDAExecutionProvider \
+  DLIB_DETECTOR=cnn \
   python -m uvicorn app:app --host 0.0.0.0 --port 9341
 ```
 
@@ -99,34 +106,29 @@ Untuk Docker, satu image sudah berisi kedua backend.
 
 ## Docker
 
-Model diunduh saat build dan ikut ke dalam image. Image default menjalankan
-`FACE_BACKEND=multi` di port `9341`:
+Model diunduh saat build dan ikut ke dalam image. Image default sekarang GPU dan
+menjalankan `FACE_BACKEND=multi` di port `9341`:
 
 ```bash
-docker build -t face-api:cpu .
-docker run --rm -p 9341:9341 face-api:cpu
+docker build -t face-api:gpu .
+docker run --rm --gpus all -p 9341:9341 face-api:gpu
 ```
+
+CPU build memakai build-arg override (lihat [README.md](README.md#docker)).
 
 Dlib-only dari image yang sama (port host `9342`, path `/v1/*`):
 
 ```bash
-docker run --rm -p 9342:9341 -e FACE_BACKEND=dlib face-api:cpu
+docker run --rm --gpus all -p 9342:9341 -e FACE_BACKEND=dlib face-api:gpu
 ```
 
-Detector CNN (lebih akurat, lebih berat):
+Detector CNN (default image GPU, dan yang membuat deteksi dlib memakai GPU):
 
 ```bash
-docker run --rm -p 9341:9341 -e DLIB_DETECTOR=cnn face-api:cpu
+docker run --rm --gpus all -p 9341:9341 -e DLIB_DETECTOR=cnn face-api:gpu
 ```
 
-CUDA build/run ada di [README.md](README.md#docker). Untuk mengompilasi dlib
-dengan CUDA, tambahkan:
-
-```bash
---build-arg BUILDER_BASE_IMAGE=nvidia/cuda:12.4.1-cudnn-devel-ubuntu22.04 \
---build-arg DLIB_USE_CUDA=ON \
---build-arg CUDAARCHS='75;80;86;89'
-```
+Kalau pakai `DLIB_DETECTOR=hog`, deteksinya tetap CPU walau image GPU.
 
 Override model URL memakai `--build-arg SHAPE_PREDICTOR_URL=...`.
 

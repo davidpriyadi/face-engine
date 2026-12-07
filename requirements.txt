@@ -10,14 +10,16 @@ pillow==11.1.0
 numpy==1.26.4
 # Official dlib source distribution. Requires CMake + a C++ compiler/toolchain.
 # dlib-bin (third-party prebuilt wheel) is intentionally not used.
+# GPU build on Linux: DLIB_USE_CUDA=1 pip install -r requirements.txt
+# CPU build:          pip install -r requirements.txt
 dlib==20.0.1
 # Test-only: httpx is what starlette TestClient needs.
 httpx
 
 # Exactly one ONNX runtime, never both: onnxruntime-gpu already ships the CPU
 # provider, so installing the CPU wheel next to it shadows the GPU one.
-onnxruntime==1.20.1
-# GPU instead of the line above (CUDA 12 + cuDNN 9, then set
-# EXECUTION_PROVIDER=CUDAExecutionProvider). 1.20.1 does not exist on PyPI for
-# the gpu package: use 1.20.2. For CUDA 11 use onnxruntime-gpu==1.17.1.
-# onnxruntime-gpu==1.20.2
+# Linux x86_64 (GPU server) gets the CUDA build; other platforms keep the CPU wheel.
+onnxruntime-gpu==1.20.2; platform_system == "Linux" and platform_machine == "x86_64"
+onnxruntime==1.20.1; platform_system != "Linux" or platform_machine != "x86_64"
+# CUDA 11 instead of 12: replace the Linux line above with
+# onnxruntime-gpu==1.17.1

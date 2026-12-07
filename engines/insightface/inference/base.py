@@ -22,6 +22,16 @@ def available_providers() -> list[str]:
     return list(ort.get_available_providers())
 
 
+def default_providers() -> tuple[str, ...]:
+    """CUDA when the runtime exposes it, CPU otherwise.
+
+    This only applies when EXECUTION_PROVIDER is unset. An explicit request is
+    still validated verbatim, so asking for CUDA on a CPU-only runtime fails
+    instead of silently downgrading.
+    """
+    return (CUDA_PROVIDER,) if CUDA_PROVIDER in available_providers() else (DEFAULT_PROVIDER,)
+
+
 def resolve_providers(requested: tuple[str, ...] | list[str]) -> tuple[str, ...]:
     """Return the ordered provider list that will actually be used.
 

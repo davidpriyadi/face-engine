@@ -9,8 +9,8 @@ from pathlib import Path
 from .inference.base import (
     DEFAULT_DET_THRESHOLD,
     DEFAULT_NMS_THRESHOLD,
-    DEFAULT_PROVIDER,
     DEFAULT_SIZES,
+    default_providers,
     parse_sizes,
     resolve_providers,
 )
@@ -88,7 +88,7 @@ class Settings:
             intra_op_threads=_env_int("INTRA_OP_THREADS", 0),
             providers=tuple(
                 resolve_providers(
-                    (requested,) if requested else DEFAULT_PROVIDERS_FALLBACK
+                    (requested,) if requested else default_providers()
                 )
             ),
             api_key=os.getenv("API_KEY") or None,
@@ -100,7 +100,5 @@ class Settings:
         )
 
 
-# Checked lazily so this module imports before onnxruntime is touched.
-DEFAULT_PROVIDERS_FALLBACK = (DEFAULT_PROVIDER,)
-
-assert DEFAULT_SIZES  # re-exported for tests
+# Re-exported for tests.
+assert DEFAULT_SIZES

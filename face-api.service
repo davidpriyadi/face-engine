@@ -1,5 +1,5 @@
 [Unit]
-Description=Face API (SCRFD + ArcFace: /v1/detect /v1/compare /v1/embeddings)
+Description=Face API (InsightFace + dlib, CUDA)
 After=network-online.target
 Wants=network-online.target
 
@@ -7,16 +7,21 @@ Wants=network-online.target
 Type=simple
 # Sesuaikan dua baris ini dengan lokasi repo dan interpreter Anda.
 WorkingDirectory=/root/face-api
-Environment=FACE_BACKEND=insightface
+Environment=FACE_BACKEND=multi
 Environment=MODELS_DIR=/root/.insightface/models/buffalo_l
+Environment=DLIB_MODELS_DIR=/root/.dlib-face/models
 Environment=DET_SIZES=96x96,512x512
-Environment=MAX_CONCURRENCY=4
-# Execution provider. CPU on this box; a GPU host needs onnxruntime-gpu and
-# EXECUTION_PROVIDER=CUDAExecutionProvider (startup refuses CUDA if absent).
-Environment=EXECUTION_PROVIDER=CPUExecutionProvider
-# Environment=CUDA_VISIBLE_DEVICES=0
+Environment=MAX_CONCURRENCY=8
+Environment=INTRA_OP_THREADS=2
+# CUDA provider; dlib uses CUDA automatically when built with DLIB_USE_CUDA=1.
+Environment=EXECUTION_PROVIDER=CUDAExecutionProvider
+Environment=DLIB_DETECTOR=cnn
+Environment=DLIB_UPSAMPLE=1
+Environment=DLIB_MAX_CONCURRENCY=1
+Environment=CUDA_VISIBLE_DEVICES=0
+# Environment=LD_LIBRARY_PATH=/usr/local/cuda/lib64
 # Environment=API_KEY=ganti-dengan-key-rahasia
-ExecStart=/root/ifenv/bin/python -m uvicorn app:app --host 0.0.0.0 --port 9341
+ExecStart=/root/ifenv/bin/python -m uvicorn app:app --host 0.0.0.0 --port 9341 --workers 1
 Restart=on-failure
 RestartSec=3
 KillSignal=SIGINT

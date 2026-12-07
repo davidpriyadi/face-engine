@@ -54,6 +54,11 @@ engines/
 
 ```bash
 python -m venv .venv && . .venv/bin/activate
+
+# Linux GPU (CUDA 12 + cuDNN 9): installs onnxruntime-gpu and builds dlib with CUDA
+DLIB_USE_CUDA=1 pip install -r requirements.txt
+
+# macOS / CPU-only
 pip install -r requirements.txt
 ```
 
@@ -78,6 +83,7 @@ Atau taruh manual: `det_10g.onnx` + `w600k_r50.onnx` di satu direktori, lalu set
 
 ```bash
 # FACE_BACKEND=insightface (default), dlib, atau multi
+# Tanpa EXECUTION_PROVIDER, CUDA dipakai otomatis kalau tersedia.
 python -m uvicorn app:app --host 0.0.0.0 --port 9341
 ```
 
@@ -99,8 +105,12 @@ Environment yang sama sudah mencakup kedua backend (`requirements.txt`):
 FACE_BACKEND=multi \
   MODELS_DIR="$HOME/.insightface/models/buffalo_l" \
   DLIB_MODELS_DIR="$HOME/.dlib-face/models" \
+  EXECUTION_PROVIDER=CUDAExecutionProvider \
+  DLIB_DETECTOR=cnn \
   python -m uvicorn app:app --host 0.0.0.0 --port 9341
 ```
+
+`DLIB_DETECTOR=cnn` membuat deteksi dlib ikut GPU; `hog` tetap CPU.
 
 Test mode gabungan:
 
@@ -110,8 +120,8 @@ DLIB_MODELS_DIR="$HOME/.dlib-face/models" \
 .venv/bin/python test_multi_api.py
 ```
 
-Docker default sudah menjalankan mode multi ini; CPU/GPU hanya berbeda saat
-build/run (lihat bagian Docker di bawah).
+Docker default sekarang GPU (mode multi); CPU hanya lewat build-arg (lihat bagian
+Docker di bawah).
 
 Sebagai service permanen (biar hidup lagi tiap reboot):
 
@@ -139,37 +149,38 @@ Model buffalo_l dan model dlib diunduh saat **build** dan ikut ke dalam image.
 Build pertama lebih lama karena `dlib==20.0.1` official dikompilasi dari source
 (CMake + compiler), bukan memakai wheel pihak ketiga.
 
-### CPU
+### GPU (default)
+
+Butuh NVIDIA Container Toolkit, CUDA 12, dan cuDNN 9:
 
 ```bash
-docker build -t face-api:cpu .
-docker run --rm -p 9341:9341 face-api:cpu
+docker build -t face-api:gpu .
+docker run --rm --gpus all -p 9341:9341 face-api:gpu
 ```
+
+Image default menjalankan kedua backend di GPU (`EXECUTION_PROVIDER=CUDAExecutionProvider`,
+`DLIB_DETECTOR=cnn`). `CUDAARCHS` default `75;80;86;89`; override kalau target
+H100 (`--build-arg CUDAARCHS=90`) atau GPU lain.
 
 Swagger: `http://127.0.0.1:9341/docs`
 
 Aggregate health (tanpa auth): `http://127.0.0.1:9341/health`
 
-### GPU
-
-Butuh NVIDIA Container Toolkit, CUDA 12, dan cuDNN 9:
+### CPU
 
 ```bash
 docker build \
-  --build-arg BASE_IMAGE=nvidia/cuda:12.4.1-cudnn-runtime-ubuntu22.04 \
-  --build-arg BUILDER_BASE_IMAGE=nvidia/cuda:12.4.1-cudnn-devel-ubuntu22.04 \
-  --build-arg ONNXRUNTIME_PACKAGE=onnxruntime-gpu==1.20.2 \
-  --build-arg DLIB_USE_CUDA=ON \
-  --build-arg CUDAARCHS='75;80;86;89' \
-  -t face-api:gpu .
+  --build-arg BASE_IMAGE=python:3.10-slim-bookworm \
+  --build-arg BUILDER_BASE_IMAGE=python:3.10-slim-bookworm \
+  --build-arg ONNXRUNTIME_PACKAGE=onnxruntime==1.20.1 \
+  --build-arg DLIB_USE_CUDA=OFF \
+  -t face-api:cpu .
 
-docker run --rm --gpus all \
-  -e EXECUTION_PROVIDER=CUDAExecutionProvider \
-  -p 9341:9341 face-api:gpu
+docker run --rm -p 9341:9341 \
+  -e EXECUTION_PROVIDER=CPUExecutionProvider \
+  -e DLIB_DETECTOR=hog \
+  face-api:cpu
 ```
-
-Image GPU tetap punya `CPUExecutionProvider`; tanpa `--gpus`, set
-`EXECUTION_PROVIDER=CPUExecutionProvider`.
 
 Catatan: `onnxruntime-gpu` hanya tersedia untuk **linux/amd64**. Di Apple Silicon,
 build CPU lebih sederhana; build GPU memerlukan `--platform linux/amd64` dan
@@ -187,35 +198,35 @@ H100 `90`.
 docker build \
   --build-arg BUFFALO_URL=https://mirror-contoh/buffalo_l.zip \
   --build-arg SHAPE_PREDICTOR_URL=https://mirror/shape.dat.bz2 \
-  -t face-api:cpu .
+  -t face-api:gpu .
 
 # atau pakai model dari host
-docker run --rm -p 9341:9341 \
+docker run --rm --gpus all -p 9341:9341 \
   -v "$HOME/.insightface/models/buffalo_l:/models/buffalo_l:ro" \
   -v "$HOME/.dlib-face/models:/models/dlib:ro" \
-  face-api:cpu
+  face-api:gpu
 ```
 
 Env runtime: `API_KEY`, `MAX_CONCURRENCY`, `INTRA_OP_THREADS`, `DET_SIZES`,
 `EXECUTION_PROVIDER`, `FACE_BACKEND`, `DLIB_*`. Contoh:
 
 ```bash
-docker run --rm -p 9341:9341 \
+docker run --rm --gpus all -p 9341:9341 \
   -e API_KEY=rahasia \
-  -e MAX_CONCURRENCY=4 \
-  -e INTRA_OP_THREADS=0 \
-  -e DLIB_DETECTOR=hog \
-  face-api:cpu
+  -e MAX_CONCURRENCY=8 \
+  -e INTRA_OP_THREADS=2 \
+  -e DLIB_DETECTOR=cnn \
+  face-api:gpu
 ```
 
 Single-backend mode tetap bisa dari image yang sama:
 
 ```bash
 # insightface saja, path /v1/*
-docker run --rm -p 9341:9341 -e FACE_BACKEND=insightface face-api:cpu
+docker run --rm --gpus all -p 9341:9341 -e FACE_BACKEND=insightface face-api:gpu
 
 # dlib saja, path /v1/* (port host 9342)
-docker run --rm -p 9342:9341 -e FACE_BACKEND=dlib face-api:cpu
+docker run --rm --gpus all -p 9342:9341 -e FACE_BACKEND=dlib face-api:gpu
 ```
 
 ## Endpoint
@@ -287,7 +298,7 @@ Semua error pakai envelope sama, termasuk `request_id`:
 | `SINGLE_FACE_SELECTION` | `largest` (`center_largest` opsional) |
 | `MAX_CONCURRENCY` | `4` (satu session ONNX per model, dipakai bareng) |
 | `INTRA_OP_THREADS` | `0` = auto (semua core). **Set 3–4 untuk server multiprosesor** — lihat catatan di bawah |
-| `EXECUTION_PROVIDER` | `CPUExecutionProvider` (atau `CUDAExecutionProvider`) |
+| `EXECUTION_PROVIDER` | auto: `CUDAExecutionProvider` kalau tersedia, else `CPUExecutionProvider` |
 | `DEFAULT_THRESHOLD` | `0.4` (buat `/v1/compare`) |
 | `MAX_DETECTED_FACES` | `100` |
 | `MAX_IMAGE_BYTES` / `MAX_IMAGE_PIXELS` | `10MB` / `40MP` |
@@ -311,28 +322,32 @@ Patokan awal: `INTRA_OP_THREADS ≈ cores / MAX_CONCURRENCY`, minimal 2.
 
 ## GPU / CUDA
 
-Kode sudah siap GPU: provider dipilih dari env, bukan di-hardcode, dan setiap session
-melaporkan provider yang benar-benar dipakai.
+Di Linux, `requirements.txt` memasang `onnxruntime-gpu`; dlib harus dibuild dengan
+`DLIB_USE_CUDA=1` (lihat bagian Setup). Tanpa `EXECUTION_PROVIDER`, server memilih
+CUDA otomatis kalau runtime menyediakannya, dan CPU kalau tidak.
+
+Kalau environment lama masih memakai wheel CPU:
 
 1. Ganti wheel ONNX runtime — **jangan** pasang dua sekaligus:
    ```bash
    pip uninstall -y onnxruntime
    pip install onnxruntime-gpu==1.20.2     # butuh CUDA 12 + cuDNN 9
    ```
-2. Set provider:
+2. Rebuild dlib dengan CUDA:
    ```bash
-   EXECUTION_PROVIDER=CUDAExecutionProvider
+   DLIB_USE_CUDA=1 pip install --no-cache-dir --force-reinstall --no-deps dlib==20.0.1
    ```
-3. Verifikasi:
+3. Verifikasi kedua backend:
    ```bash
-   curl -s localhost:9341/v1/system | python -m json.tool | grep -A3 sessions
+   curl -s localhost:9341/insightface/v1/system | python -m json.tool | grep -A3 sessions
+   curl -s localhost:9341/dlib/v1/system | python -m json.tool | grep -E 'provider|cuda_available'
    ```
-   `sessions[].providers` harus mulai dengan `CUDAExecutionProvider`. Kalau masih CPU,
-   server menolak start (tidak diam-diam turun ke CPU).
+   `sessions[].providers` InsightFace harus memuat `CUDAExecutionProvider`; dlib
+   harus `"provider": "CUDA"` dan `"cuda_available": true`.
 
 Perilaku yang disengaja:
-- `CUDAExecutionProvider` **tidak tersedia** + diminta → gagal saat startup dengan pesan
-  jelas. Bukan downgrade diam-diam.
+- `CUDAExecutionProvider` **diminta eksplisit** tapi tidak tersedia → gagal saat
+  startup dengan pesan jelas. Bukan downgrade diam-diam.
 - CUDA tersedia → `CPUExecutionProvider` ditambahkan di akhir daftar sebagai fallback
   per-node, supaya satu op yang tidak ada di GPU tidak menjatuhkan seluruh request.
 - `ctx_id` tidak dipakai untuk memindah device; session provider yang menentukan.
