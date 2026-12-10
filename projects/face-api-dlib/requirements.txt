@@ -1,0 +1,16 @@
+# dlib backend only: HOG/CNN detector + 68-point shape predictor + ResNet.
+# Install with: pip install -r requirements.txt
+# GPU build:    DLIB_USE_CUDA=1 pip install -r requirements.txt
+# CPU build:    pip install -r requirements.txt
+fastapi==0.115.6
+uvicorn==0.34.0
+python-multipart==0.0.20
+anyio>=4
+opencv-python-headless==4.11.0.86
+pillow==11.1.0
+numpy==1.26.4
+# Official dlib source distribution. Requires CMake + a C++ compiler/toolchain.
+# dlib-bin (third-party prebuilt wheel) is intentionally not used.
+dlib==20.0.1
+# Test-only: httpx is what starlette TestClient needs.
+httpx

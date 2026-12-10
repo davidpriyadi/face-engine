@@ -1,0 +1,73 @@
+--- a/core/api/routes.py
++++ b/core/api/routes.py
+@@ -168,12 +168,60 @@
+         tags=["faces"],
+         operation_id=f"{context_key}_embeddings",
+     )
+-    async def embeddings(request: Request, image: UploadFile = File(...)):
+-        """Generate the selected face's recognition embedding."""
++    async def embeddings(
++        request: Request,
++        image: UploadFile = File(...),
++        all_faces: bool = Form(default=False),
++        max_faces: int | None = Form(default=None, ge=1, le=100),
++    ):
++        """Generate embeddings for the selected face, or for every face.
++
++        ``all_faces=true`` returns one entry per usable detected face (for group
++        photos / attendance). The default keeps the single-face contract.
++        """
+         ctx = context(request)
+         authorize(request, ctx.settings.api_key)
+         started = time.perf_counter()
+         loaded: Loaded = await read_upload(image, ctx.settings)
++        height, width = loaded.pixels.shape[:2]
++
++        if all_faces:
++            limit = (
++                ctx.settings.max_detected_faces
++                if max_faces is None
++                else min(ctx.settings.max_detected_faces, max_faces)
++            )
++            faces = await _run(
++                ctx.backend.analyze,
++                loaded.pixels,
++                require_embeddings=True,
++                single_face=False,
++                max_faces=limit,
++            )
++            usable = [face for face in faces if face.embedding is not None]
++            return payload(
++                request,
++                {
++                    "faces": [
++                        {
++                            **face_payload(face, width, height),
++                            "embedding": [
++                                round(float(value), 8) for value in face.embedding
++                            ],
++                        }
++                        for face in usable
++                    ],
++                    "detected_faces": len(faces),
++                    "image": {
++                        "width": width,
++                        "height": height,
++                        "sha256": loaded.sha256,
++                    },
++                    "model": ctx.backend.summary(),
++                    "processing_ms": round((time.perf_counter() - started) * 1000, 3),
++                },
++            )
++
+         faces = await _run(
+             ctx.backend.analyze,
+             loaded.pixels,
+@@ -181,7 +229,6 @@
+             single_face=True,
+         )
+         face = require_usable_face(faces)
+-        height, width = loaded.pixels.shape[:2]
+         return payload(
+             request,
+             {

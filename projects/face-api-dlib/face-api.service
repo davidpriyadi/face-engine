@@ -1,0 +1,23 @@
+[Unit]
+Description=Face API - dlib (CUDA)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Sesuaikan WorkingDirectory/ExecStart dengan lokasi project dan interpreter Anda.
+WorkingDirectory=/root/face-engine-dlib
+Environment=DLIB_MODELS_DIR=/root/.dlib-face/models
+Environment=DLIB_DETECTOR=cnn
+Environment=DLIB_UPSAMPLE=1
+Environment=DLIB_MAX_CONCURRENCY=1
+Environment=DLIB_DEFAULT_THRESHOLD=0.4
+Environment=CUDA_VISIBLE_DEVICES=0
+# Environment=DLIB_API_KEY=ganti-dengan-key-rahasia
+ExecStart=/root/dlibenv/bin/python -m uvicorn app:app --host 0.0.0.0 --port 9342 --workers 1
+Restart=on-failure
+RestartSec=3
+KillSignal=SIGINT
+
+[Install]
+WantedBy=multi-user.target

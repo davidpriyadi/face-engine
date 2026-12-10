@@ -1,0 +1,23 @@
+[Unit]
+Description=Face API - InsightFace (CUDA)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Sesuaikan WorkingDirectory/ExecStart dengan lokasi project dan interpreter Anda.
+WorkingDirectory=/root/face-engine-insightface
+Environment=MODELS_DIR=/root/.insightface/models/buffalo_l
+Environment=DET_SIZES=96x96,512x512
+Environment=MAX_CONCURRENCY=8
+Environment=INTRA_OP_THREADS=2
+Environment=EXECUTION_PROVIDER=CUDAExecutionProvider
+Environment=CUDA_VISIBLE_DEVICES=0
+# Environment=API_KEY=ganti-dengan-key-rahasia
+ExecStart=/root/ifenv/bin/python -m uvicorn app:app --host 0.0.0.0 --port 9341 --workers 1
+Restart=on-failure
+RestartSec=3
+KillSignal=SIGINT
+
+[Install]
+WantedBy=multi-user.target

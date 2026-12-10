@@ -1,0 +1,20 @@
+# InsightFace backend only: SCRFD detector + ArcFace recognizer.
+# Install with: pip install -r requirements.txt
+fastapi==0.115.6
+uvicorn==0.34.0
+python-multipart==0.0.20
+anyio>=4
+insightface==0.7.3
+opencv-python-headless==4.11.0.86
+pillow==11.1.0
+numpy==1.26.4
+# Test-only: httpx is what starlette TestClient needs.
+httpx
+
+# Exactly one ONNX runtime, never both: onnxruntime-gpu already ships the CPU
+# provider, so installing the CPU wheel next to it shadows the GPU one.
+# Linux x86_64 (GPU server) gets the CUDA build; other platforms keep the CPU wheel.
+onnxruntime-gpu==1.20.2; platform_system == "Linux" and platform_machine == "x86_64"
+onnxruntime==1.20.1; platform_system != "Linux" or platform_machine != "x86_64"
+# CUDA 11 instead of 12: replace the Linux line above with
+# onnxruntime-gpu==1.17.1
